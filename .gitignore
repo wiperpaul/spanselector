@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.env
+.vscode/
+
+# Editor files
+*.swp
+*.swo
+
+# OS files
+Thumbs.db
+.DS_Store

@@ -1,0 +1,9 @@
+[project]
+name = "spanselector"
+version = "0.1.0"
+description = "NiceGUI span selection prototype for ASIM-style field mapping"
+requires-python = ">=3.11"
+dependencies = [
+    "nicegui>=3.7",
+    "pydantic>=2.0",
+]
