@@ -1,0 +1,14 @@
+name: Customer Support Ticket
+fields:
+  - TicketId
+  - CreatedAt
+  - CustomerName
+  - ContactChannel
+  - Product
+  - IssueSummary
+  - Priority
+  - Status
+  - Resolution
+# colors:  # optional, leave commented to exercise auto-assign
+#  TicketId: "#ffe8b6"
+#  CustomerName: "#d5f2d9"

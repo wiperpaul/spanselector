@@ -1,0 +1,12 @@
+name: Project Meeting Notes
+fields:
+  - MeetingDate
+  - Attendees
+  - AgendaItem
+  - Decision
+  - ActionItem
+  - Owner
+  - DueDate
+  - Risks
+  - NextSteps
+# colors: optional

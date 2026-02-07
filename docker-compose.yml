@@ -1,0 +1,19 @@
+version: "3.8"
+
+services:
+  spanselector:
+    build:
+      context: .
+      dockerfile: .devcontainer/Dockerfile
+    container_name: spanselector-dev
+    ports:
+      - "8080:8080"
+    volumes:
+      - .:/app
+      - /app/.venv
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+    command: python -m spanselector.main
+    stdin_open: true
+    tty: true

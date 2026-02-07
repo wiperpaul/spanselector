@@ -1,0 +1,134 @@
+﻿from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from .utils import assign_colors
+
+
+class SchemaDefinition(BaseModel):
+    """Schema definition with fields and color mappings.
+    Colors are auto-assigned if missing via post-validation.
+    """
+
+    fields: list[str]
+    colors: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("colors")
+    @classmethod
+    def validate_hex_colors(cls, v: dict[str, str]) -> dict[str, str]:
+        for field, color in v.items():
+            if not (isinstance(color, str) and color.startswith("#") and len(color) == 7):
+                raise ValueError(f"Invalid hex color for {field}: {color}")
+        return v
+
+    @model_validator(mode="after")
+    def fill_missing_colors(self) -> SchemaDefinition:
+        """Auto-assign colors for fields that do not have them."""
+        if not self.colors or len(self.colors) < len(self.fields):
+            self.colors = assign_colors(self.fields, self.colors)
+        return self
+
+
+class EventRecord(BaseModel):
+    """Single event record loaded from CSV."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: str
+    text: str
+    meta: dict[str, str] = Field(default_factory=dict)
+
+
+class Selection(BaseModel):
+    start: int = Field(ge=0)
+    end: int = Field(ge=0)
+    text: str = ""
+
+    @field_validator("end")
+    @classmethod
+    def validate_range(cls, v: int, info) -> int:
+        if "start" in info.data and v < info.data["start"]:
+            raise ValueError("end must be >= start")
+        return v
+
+
+class Assignment(BaseModel):
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+    text: str
+    field: str
+
+    @field_validator("end")
+    @classmethod
+    def validate_span_range(cls, v: int, info) -> int:
+        if "start" in info.data and v <= info.data["start"]:
+            raise ValueError("end must be > start")
+        return v
+
+    @field_validator("text")
+    @classmethod
+    def validate_text_not_empty(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("text cannot be empty")
+        return v
+
+
+class AssignmentCollection(BaseModel):
+    assignments: list[Assignment] = Field(default_factory=list)
+
+    def get_all(self) -> list[Assignment]:
+        return list(self.assignments)
+
+    def add(self, assignment: Assignment) -> None:
+        # check overlaps
+        for a in self.assignments:
+            if not (assignment.end <= a.start or assignment.start >= a.end):
+                raise ValueError("Span overlaps with an existing assignment")
+        self.assignments.append(assignment)
+        self.assignments.sort(key=lambda a: a.start)
+
+    def remove(self, index: int) -> None:
+        if index < 0 or index >= len(self.assignments):
+            raise IndexError("assignment index out of range")
+        self.assignments.pop(index)
+
+    def replace_all(self, assignments: list[Assignment]) -> None:
+        self.assignments = list(assignments)
+        self.assignments.sort(key=lambda a: a.start)
+
+
+class AppState(BaseModel):
+    events: list[EventRecord]
+    current_index: int = 0
+    saved_assignments: dict[str, list[Assignment]] = Field(default_factory=dict)
+    assignment_manager: AssignmentCollection = Field(default_factory=AssignmentCollection)
+    selection: Selection = Field(
+        default_factory=lambda: Selection(start=0, end=0, text="")
+    )
+    dirty: bool = False
+    pending_nav_delta: int = 0
+    pending_schema: str | None = None
+    selected_schema: str = ""
+    schema_fields: list[str] = Field(default_factory=list)
+    selected_field: str = ""
+
+    def current_event(self) -> EventRecord:
+        return self.events[self.current_index]
+
+
+class UIRefs(BaseModel):
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    event_index_label: Any = None
+    event_id_label: Any = None
+    status_label: Any = None
+    text_box: Any = None
+    confirm_dialog: Any = None
+    schema_confirm_dialog: Any = None
+    selected_text_label: Any = None
+    selected_range_label: Any = None
+    total_assignments_label: Any = None
+    count_label: Any = None
+    selected_field_label: Any = None

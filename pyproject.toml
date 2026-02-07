@@ -1,9 +1,48 @@
 [project]
 name = "spanselector"
 version = "0.1.0"
-description = "NiceGUI span selection prototype for ASIM-style field mapping"
-requires-python = ">=3.11"
+description = "NiceGUI span selection prototype for generic field labeling"
+requires-python = ">=3.11,<3.14"
 dependencies = [
     "nicegui>=3.7",
-    "pydantic>=2.0",
+    "pydantic>=2.12",
+    "pydantic-settings>=2.12.0",
+    "PyYAML>=6.0",
+    "types-pyyaml>=6.0.12.20250915",
+]
+
+[project.optional-dependencies]
+dev = [
+    "types-PyYAML",
+    "pytest>=7.4",
+    "pytest-cov>=4.1",
+    "ruff>=0.2.0",
+    "mypy>=1.7",
+]
+test = [
+    "pytest>=7.4",
+    "pytest-cov>=4.1",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v --cov=src/spanselector --cov-report=term-missing"
+
+[tool.mypy]
+python_version = "3.12"
+warn_return_any = true
+warn_unused_configs = true
+ignore_missing_imports = true
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.2",
+    "pytest-cov>=7.0.0",
 ]
