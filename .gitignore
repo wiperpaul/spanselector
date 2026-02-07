@@ -6,7 +6,7 @@ __pycache__/
 .env
 .env.local
 #.vscode/
-.devcontainer/
+# .devcontainer/
 # uv
 .ruff_cache/
 .mypy_cache/

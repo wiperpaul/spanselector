@@ -14,6 +14,6 @@ services:
     environment:
       - PYTHONUNBUFFERED=1
       - PYTHONDONTWRITEBYTECODE=1
-    command: python -m spanselector.main
+    command: uv run -m spanselector.main
     stdin_open: true
     tty: true
