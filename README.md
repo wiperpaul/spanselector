@@ -1,12 +1,19 @@
-# span-annotator
+﻿# span-annotator
 
-An interactive UI tool to annotate unstrcutured logs. 
+A small NiceGUI app for labeling spans in unstructured text. Select a snippet, assign a field from a schema, and save annotations. Schemas are simple YAML files, and sample data is loaded from CSV/JSONL/TXT.
 
-Select spans from log text and assign them to schema fields. Built with NiceGUI and Pydantic. 
+Workflow:
+- You can cycle through events and annotate each one using a selected schema. The field dropdown updates based on the schema, so you can change schema between events.
 
-Users can Import Data and give Schemas they would like to annotate against.
+Persistence... currently does not exist:
+- Annotations are stored in-memory per event while the app is running. Use “Save” to persist the current event’s annotations in the session, “Discard” to revert to the last saved state, and event navigation will prompt if there are unsaved changes. There is no file/database persistence yet; restarting the app clears saved annotations.
 
+Using pydantic-settings for management of environment variables such as:
 
+Available settings:
+- `SCHEMA_NAME` — Default schema to load on startup
+- `SCHEMA_DIR` — Directory with schema YAML files
+- `SAMPLE_CSV` — CSV file for sample input data
 
 ### Dev Container (VS Code)
 
@@ -42,11 +49,6 @@ For experimenting you can use `.env.example` to `.env` and customize:
 ```bash
 cp .env.example .env
 ```
-
-Available settings:
-- `SCHEMA_NAME` — Default schema to load on startup
-- `SCHEMA_DIR` — Directory with schema YAML files
-- `SAMPLE_CSV` — CSV file for sample input data
 
 ## License
 This project is released under the MIT License — see the `LICENSE` file for details.

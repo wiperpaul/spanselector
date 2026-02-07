@@ -1,0 +1,39 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "NiceGUI: Python Debug + Open Browser",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "spanselector.main",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true,
+      "env": {
+        "PYTHONUNBUFFERED": "1",
+        "PYTHONPATH": "${workspaceFolder}\\src"
+      },
+      "serverReadyAction": {
+        "pattern": "(https?://\\S+)",
+        "uriFormat": "%s",
+        "action": "openExternally"
+      }
+    },
+    {
+      "name": "NiceGUI: Browser (Chrome)",
+      "type": "pwa-chrome",
+      "request": "launch",
+      "url": "http://127.0.0.1:8080",
+      "webRoot": "${workspaceFolder}"
+    }
+  ],
+  "compounds": [
+    {
+      "name": "NiceGUI: Full Stack",
+      "configurations": [
+        "NiceGUI: Python Debug + Open Browser",
+        "NiceGUI: Browser (Chrome)"
+      ]
+    }
+  ]
+}

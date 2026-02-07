@@ -5,7 +5,7 @@ __pycache__/
 .venv/
 .env
 .env.local
-.vscode/
+#.vscode/
 .devcontainer/
 # uv
 .ruff_cache/
