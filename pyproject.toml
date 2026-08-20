@@ -1,23 +1,49 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "spanselector"
 version = "0.1.0"
-description = "NiceGUI span selection prototype for generic field labeling"
-requires-python = ">=3.11,<3.14"
+description = "A small, Python-native workbench for human span annotation"
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "Paul Wiper" }]
+requires-python = ">=3.11,<3.15"
+keywords = ["annotation", "data-labeling", "human-in-the-loop", "nicegui", "nlp"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Web Environment",
+    "Framework :: Pydantic :: 2",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "nicegui>=3.7",
     "pydantic>=2.12",
     "pydantic-settings>=2.12.0",
     "PyYAML>=6.0",
-    "types-pyyaml>=6.0.12.20250915",
 ]
+
+[project.scripts]
+spanselector = "spanselector.main:run"
+
+[project.urls]
+Homepage = "https://github.com/wiperpaul/span-annotator"
+Repository = "https://github.com/wiperpaul/span-annotator.git"
+Issues = "https://github.com/wiperpaul/span-annotator/issues"
 
 [project.optional-dependencies]
 dev = [
-    "types-PyYAML",
     "pytest>=7.4",
     "pytest-cov>=4.1",
     "ruff>=0.2.0",
     "mypy>=1.7",
+    "types-PyYAML>=6.0",
 ]
 test = [
     "pytest>=7.4",
@@ -26,7 +52,7 @@ test = [
 
 [tool.ruff]
 line-length = 100
-target-version = "py312"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP"]
@@ -36,13 +62,14 @@ testpaths = ["tests"]
 addopts = "-v --cov=src/spanselector --cov-report=term-missing"
 
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.11"
+check_untyped_defs = true
 warn_return_any = true
 warn_unused_configs = true
 ignore_missing_imports = true
 
-[dependency-groups]
-dev = [
-    "pytest>=9.0.2",
-    "pytest-cov>=7.0.0",
-]
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+spanselector = ["data/*.csv", "schemas/*.yaml"]

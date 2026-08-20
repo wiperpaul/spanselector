@@ -1,31 +1,23 @@
 FROM ghcr.io/astral-sh/uv:python3.13-trixie
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    git \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
-
-ENV UV_LINK_MODE=copy
-
-RUN useradd -m -u 1001 appuser
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    HOST=0.0.0.0 \
+    PORT=8080
 
 WORKDIR /app
-RUN chown -R appuser:appuser /app
 
-COPY --chown=appuser:appuser pyproject.toml uv.lock* ./
+COPY pyproject.toml uv.lock README.md LICENSE ./
+RUN uv sync --locked --no-dev --no-install-project
 
-RUN uv pip install --system -r pyproject.toml
+COPY src/ ./src/
+RUN uv sync --locked --no-dev
 
-COPY --chown=appuser:appuser src/ ./src/
-COPY --chown=appuser:appuser tests/ ./tests/
-
-RUN uv pip install --system --no-deps -e .
-
+RUN useradd --create-home --uid 1001 appuser && chown -R appuser:appuser /app
 USER appuser
-
-ENV PYTHONUNBUFFERED=1
-ENV PYTHONDONTWRITEBYTECODE=1
 
 EXPOSE 8080
 
-CMD ["python", "-m", "spanselector.main"]
+CMD ["/app/.venv/bin/spanselector"]

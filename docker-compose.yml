@@ -1,14 +1,9 @@
-version: "3.8"
-
 services:
   spanselector:
     build: .
+    init: true
     ports:
       - "8080:8080"
-    volumes:
-      - .:/app
     environment:
-      - PYTHONUNBUFFERED=1
-      - PYTHONDONTWRITEBYTECODE=1
-    stdin_open: true
-    tty: true
+      HOST: 0.0.0.0
+      PORT: 8080

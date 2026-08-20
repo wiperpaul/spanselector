@@ -15,6 +15,10 @@ __pycache__/
 .pytest_cache/
 .coverage
 htmlcov/
+.test-tmp/
+.uv-cache/
+dist/
+build/
 
 # Editor files
 *.swp
