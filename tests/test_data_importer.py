@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from src.spanselector.data_importer import load_events
+from spanselector.data_importer import load_events, load_sample_text
 
 
 @pytest.fixture
@@ -54,10 +54,8 @@ def test_load_events_txt(tmp_path: Path) -> None:
     assert events[0].text == "hello world\nsecond line"
 
 
-@pytest.mark.parametrize("text_column", ["body", "Message", "TEXT"])
-def test_load_events_text_column_override(
-    tmp_path: Path, text_column: str, write_csv
-) -> None:
+@pytest.mark.parametrize("text_column", ["body", "Body", "BODY"])
+def test_load_events_text_column_override(tmp_path: Path, text_column: str, write_csv) -> None:
     path = tmp_path / "events.csv"
     write_csv(
         path,
@@ -94,11 +92,17 @@ def test_load_events_raises_on_missing_text_column(tmp_path: Path, write_csv) ->
         load_events(path)
 
 
-def test_load_events_missing_file_uses_default(tmp_path: Path) -> None:
+def test_load_events_missing_file_fails_loudly(tmp_path: Path) -> None:
     path = tmp_path / "missing.csv"
-    events = load_events(path)
-    assert len(events) == 1
-    assert events[0].id == "event-1"
+
+    with pytest.raises(FileNotFoundError, match="Data file not found"):
+        load_events(path)
+
+
+def test_load_sample_text_keeps_demo_fallback(tmp_path: Path) -> None:
+    text = load_sample_text(tmp_path / "missing.csv")
+
+    assert "Accepted password" in text
 
 
 def test_load_events_id_column_override(tmp_path: Path, write_csv) -> None:
@@ -128,3 +132,17 @@ def test_load_events_max_rows(tmp_path: Path, write_csv) -> None:
 
     events = load_events(path, max_rows=2)
     assert [e.id for e in events] == ["e1", "e2"]
+
+
+def test_load_events_rejects_duplicate_ids(tmp_path: Path, write_csv) -> None:
+    path = tmp_path / "events.csv"
+    write_csv(
+        path,
+        [
+            {"id": "e1", "text": "alpha"},
+            {"id": "e1", "text": "beta"},
+        ],
+    )
+
+    with pytest.raises(ValueError, match="Duplicate event id 'e1'"):
+        load_events(path)

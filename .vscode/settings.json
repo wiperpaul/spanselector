@@ -3,9 +3,5 @@
         "tests"
     ],
     "python.testing.unittestEnabled": false,
-    "python.testing.pytestEnabled": true,
-    "workbench.browser.openLocalhostLinks": true,
-    "workbench.browser.newTabPlacement": "sideGroup",
-    "workbench.browser.dataStorage": "ephemeral",
-    "simpleBrowser.useIntegratedBrowser": true
+    "python.testing.pytestEnabled": true
 }

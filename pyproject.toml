@@ -49,6 +49,9 @@ test = [
     "pytest>=7.4",
     "pytest-cov>=4.1",
 ]
+e2e = [
+    "pytest-playwright>=0.7,<1",
+]
 
 [tool.ruff]
 line-length = 100
@@ -60,6 +63,9 @@ select = ["E", "F", "I", "UP"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-v --cov=src/spanselector --cov-report=term-missing"
+markers = [
+    "e2e: requires installed Playwright browsers and --run-e2e",
+]
 
 [tool.mypy]
 python_version = "3.11"

@@ -1,6 +1,8 @@
 """Tests for spanselector.models module."""
 
-from src.spanselector.models import Assignment, SchemaDefinition, Selection
+import pytest
+
+from spanselector.models import Assignment, AssignmentCollection, SchemaDefinition, Selection
 
 
 def test_selection_create():
@@ -13,11 +15,8 @@ def test_selection_create():
 
 def test_selection_validation():
     """Test Selection validation (end >= start)."""
-    try:
+    with pytest.raises(ValueError):
         Selection(start=10, end=5)
-        assert False, "Should have raised validation error"
-    except ValueError:
-        pass
 
 
 def test_assignment_create():
@@ -44,3 +43,20 @@ def test_schema_definition_auto_colors():
     # Post-validator should auto-assign colors
     assert len(schema.colors) == 3
     assert all(len(color) == 7 and color.startswith("#") for color in schema.colors.values())
+
+
+def test_schema_definition_rejects_duplicate_fields():
+    with pytest.raises(ValueError, match="unique"):
+        SchemaDefinition(fields=["Owner", "Owner"])
+
+
+def test_assignment_collection_rejects_overlaps_on_replace():
+    collection = AssignmentCollection()
+
+    with pytest.raises(ValueError, match="overlaps"):
+        collection.replace_all(
+            [
+                Assignment(start=0, end=5, text="hello", field="Greeting"),
+                Assignment(start=4, end=9, text="o wor", field="Subject"),
+            ]
+        )

@@ -2,7 +2,7 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "NiceGUI: Python + Integrated Browser",
+      "name": "NiceGUI: Python + External Browser",
       "type": "debugpy",
       "request": "launch",
       "module": "spanselector.main",
@@ -14,16 +14,10 @@
         "PYTHONPATH": "${workspaceFolder}/src"
       },
       "serverReadyAction": {
-        "pattern": "NiceGUI ready to go on",
-        "action": "startDebugging",
-        "name": "NiceGUI: Integrated Browser"
+        "pattern": "NiceGUI ready to go on\\s+http://\\S+:([0-9]+)",
+        "uriFormat": "http://127.0.0.1:%s",
+        "action": "openExternally"
       }
-    },
-    {
-      "name": "NiceGUI: Integrated Browser",
-      "type": "editor-browser",
-      "request": "launch",
-      "url": "http://127.0.0.1:8080"
     }
   ]
 }

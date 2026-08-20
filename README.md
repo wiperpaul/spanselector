@@ -126,6 +126,25 @@ uv run mypy src/spanselector
 uv build
 ```
 
+Selection is also covered by a real pointer-drag test in Chromium and Firefox. Browser binaries are
+an explicit extra so the regular unit-test setup stays lightweight:
+
+```bash
+uv sync --extra dev --extra e2e
+uv run playwright install chromium firefox
+uv run pytest tests/e2e --run-e2e --browser chromium --browser firefox --no-cov
+```
+
+> [!WARNING]
+> Text selection is currently unreliable in VS Code's Integrated Browser even though the same app
+> works in external Firefox and Chromium. Treat the integrated viewer as unsupported for annotation
+> testing for now.
+
+For a manual pass in VS Code, choose `NiceGUI: Python + External Browser` in **Run and Debug** and
+press F5. The launch configuration opens the app in your system browser. Drag across the source
+text and confirm that both the range and selected text update; repeat with Ctrl+A to cover keyboard
+selection.
+
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the contribution workflow and [ROADMAP.md](ROADMAP.md)
 for the next scoped increments.
 

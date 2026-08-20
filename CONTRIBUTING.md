@@ -19,6 +19,15 @@ uv run mypy src/spanselector
 uv run pytest
 ```
 
+For changes to browser interactions, install the optional end-to-end dependencies and run the same
+pointer interaction in both supported browser engines:
+
+```bash
+uv sync --extra dev --extra e2e
+uv run playwright install chromium firefox
+uv run pytest tests/e2e --run-e2e --browser chromium --browser firefox --no-cov
+```
+
 Please include tests for data-model and import/export changes. UI changes should describe the user
 workflow they improve and account for keyboard focus, contrast, responsive layout, and reduced
 motion where relevant.

@@ -9,7 +9,7 @@ increments are ordered by how directly they improve trust in the annotation loop
 - Add keyboard-first labeling and accessible shortcuts for repeated review work.
 - Move UI state into a per-client session before supporting more than one browser client.
 - Add a lightweight persistence adapter interface, with local SQLite as the first optional backend.
-- Add browser-level tests for selection, navigation prompts, and downloads.
+- Expand browser-level coverage from selection to navigation prompts and downloads.
 
 ## Later, if evidence supports it
 
