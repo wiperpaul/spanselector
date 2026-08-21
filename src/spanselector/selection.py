@@ -10,6 +10,14 @@ from .models import Selection
 
 CAPTURE_SELECTION_EVENT_JS = """
 (event) => {
+    if (event.type === 'keyup'
+        && (event.ctrlKey
+            || event.metaKey
+            || event.altKey
+            || ['Control', 'Meta', 'Alt'].includes(event.key))) {
+        return;
+    }
+
     const target = event.target;
     const logBox = target instanceof Element ? target.closest('.log-box') : null;
     const textarea = target instanceof HTMLTextAreaElement

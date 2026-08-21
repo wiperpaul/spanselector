@@ -102,11 +102,13 @@ and unique, and colors must be six-digit hex values.
 Drag across the source text to open the contextual label tray, then click a label to apply it. For
 schemas with up to nine labels, press `1`–`9` while the source text has focus to apply the matching
 visible label directly. `Escape` clears a pending selection and `Ctrl+Z` (or `Cmd+Z`) undoes the
-most recent assignment on the current event.
+most recent assignment on the current event. `Ctrl+Enter` (or `Cmd+Enter`) saves the current draft
+and advances to the next event.
 
 The compact helper at the bottom of the page opens a complete shortcut reference. Workspace
 shortcuts can be disabled there; label number keys are focus-scoped and shortcuts are ignored in
-editable controls and dialogs.
+editable controls and dialogs. Native text navigation always wins in the source: combinations such
+as `Ctrl+Left/Right` and `Ctrl+Shift+Left/Right` continue to move or extend the selection by word.
 
 ## Export format
 

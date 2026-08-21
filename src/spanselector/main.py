@@ -46,10 +46,8 @@ WORKSPACE_SHORTCUT_EVENT_JS = """
         command = 'undo';
     } else if (primary && !event.altKey && event.code === 'KeyS') {
         command = 'save';
-    } else if (primary && !event.altKey && event.code === 'ArrowLeft') {
-        command = 'previous';
-    } else if (primary && !event.altKey && event.code === 'ArrowRight') {
-        command = 'next';
+    } else if (primary && !event.altKey && event.code === 'Enter') {
+        command = 'save-next';
     } else if (primary && !event.altKey && event.code === 'Slash') {
         command = 'show-shortcuts';
     }
@@ -78,8 +76,7 @@ SHORTCUT_GROUPS = {
         ("Ctrl/⌘ Z", "Undo the most recent assignment"),
     ],
     "Navigation": [
-        ("Ctrl/⌘ ←", "Previous event"),
-        ("Ctrl/⌘ →", "Next event"),
+        ("Ctrl/⌘ Enter", "Save the draft and move to the next event"),
     ],
     "Workspace": [
         ("Ctrl/⌘ S", "Save the current draft"),
@@ -267,10 +264,10 @@ async def handle_workspace_shortcut(e) -> None:
         undo_last_assignment()
     elif command == "save":
         save_current()
-    elif command == "previous":
-        request_navigation(-1)
-    elif command == "next":
-        request_navigation(1)
+    elif command == "save-next":
+        # Firefox can restore focused-control DOM after keydown. Navigate on the
+        # next event-loop turn so the new event renders as one coherent update.
+        ui.timer(0.01, save_and_move_next, once=True)
     elif command == "show-shortcuts":
         await ui.run_javascript("document.querySelector('.shortcut-dialog-native')?.showModal()")
 
@@ -289,6 +286,18 @@ def save_current() -> None:
     state.saved_assignments[event_id] = clone_assignments(state.assignment_manager.get_all())
     set_dirty(False)
     ui.notify("Draft kept for this session", color="positive")
+
+
+def save_and_move_next() -> None:
+    """Persist the current draft and advance without a confirmation round trip."""
+    event_id = state.current_event().id
+    state.saved_assignments[event_id] = clone_assignments(state.assignment_manager.get_all())
+    if state.current_index >= len(state.events) - 1:
+        set_dirty(False)
+        ui.notify("Draft kept for this session", color="positive")
+        return
+    navigate(1)
+    ui.notify("Draft saved; moved to the next event", color="positive")
 
 
 def export_annotations() -> None:
@@ -322,13 +331,16 @@ def load_event(index: int, *, refresh: bool = True) -> None:
         clone_assignments(state.saved_assignments.get(state.current_event().id, []))
     )
     state.undo_stack.clear()
-    clear_selection_state(refresh=refresh)
-    if refs.text_box is not None:
-        refs.text_box.value = state.current_event().text
-    set_dirty(False)
+    clear_selection_state(refresh=False)
+    state.dirty = False
     if refresh:
-        refresh_views()
+        event_workspace.refresh()
+        assignment_section.refresh()
+        update_counts()
+        event_navigation_controls.refresh()
     else:
+        if refs.text_box is not None:
+            refs.text_box.value = state.current_event().text
         update_counts()
         update_nav_state()
 
@@ -430,7 +442,7 @@ def assignment_rows() -> None:
 
 def refresh_views() -> None:
     annotated_preview.refresh()
-    assignment_rows.refresh()
+    assignment_section.refresh()
     update_counts()
     update_nav_state()
 
@@ -522,6 +534,11 @@ def build_sidebar() -> None:
 
     build_schema_confirm_dialog(schema_select)
 
+    assignment_section()
+
+
+@ui.refreshable
+def assignment_section() -> None:
     ui.separator()
     with ui.row().classes("items-center justify-between w-full"):
         ui.label("Assignments").classes("section-label")
@@ -532,37 +549,42 @@ def build_sidebar() -> None:
         assignment_rows()
 
 
+@ui.refreshable
+def event_workspace() -> None:
+    with ui.row().classes("items-center justify-between w-full"):
+        ui.label("Source text").classes("panel-title")
+        ui.label("Drag across text to select a span").classes("supporting-text")
+
+    refs.text_box = (
+        ui.textarea(value=state.current_event().text)
+        .props("outlined readonly rows=10")
+        .classes("w-full log-box")
+    )
+    refs.text_box.on(
+        "select",
+        handle_selection_change,
+        throttle=0.12,
+        leading_events=False,
+        trailing_events=True,
+        js_handler=CAPTURE_SELECTION_EVENT_JS,
+    )
+    refs.text_box.on(
+        "keyup",
+        handle_selection_change,
+        js_handler=CAPTURE_SELECTION_EVENT_JS,
+    )
+
+    selection_action_tray()
+
+    ui.separator()
+    ui.label("Annotated preview").classes("panel-title")
+    annotated_preview()
+
+
 def build_main_panel() -> None:
     with ui.element("main").classes("workspace-grid w-full"):
         with ui.column().classes("content-panel min-w-0"):
-            with ui.row().classes("items-center justify-between w-full"):
-                ui.label("Source text").classes("panel-title")
-                ui.label("Drag across text to select a span").classes("supporting-text")
-
-            refs.text_box = (
-                ui.textarea(value=state.current_event().text)
-                .props("outlined readonly rows=10")
-                .classes("w-full log-box")
-            )
-            refs.text_box.on(
-                "select",
-                handle_selection_change,
-                throttle=0.12,
-                leading_events=False,
-                trailing_events=True,
-                js_handler=CAPTURE_SELECTION_EVENT_JS,
-            )
-            refs.text_box.on(
-                "keyup",
-                handle_selection_change,
-                js_handler=CAPTURE_SELECTION_EVENT_JS,
-            )
-
-            selection_action_tray()
-
-            ui.separator()
-            ui.label("Annotated preview").classes("panel-title")
-            annotated_preview()
+            event_workspace()
 
         with ui.element("aside").classes("setup-panel"):
             build_sidebar()
@@ -577,7 +599,7 @@ def shortcut_bar() -> None:
                 ("1–9", "Label"),
                 ("Esc", "Clear"),
                 ("Ctrl/⌘ Z", "Undo"),
-                ("Ctrl/⌘ ←/→", "Move"),
+                ("Ctrl/⌘ Enter", "Save + next"),
             ]:
                 with ui.row().classes("shortcut-item items-center gap-1"):
                     ui.label(keys).classes("keycap")
@@ -597,36 +619,42 @@ def shortcut_bar() -> None:
             )
 
 
+@ui.refreshable
+def event_navigation_controls() -> None:
+    with ui.row().classes("items-center justify-between gap-3 w-full"):
+        with ui.column().classes("gap-0"):
+            refs.event_index_label = ui.label("").classes("panel-title")
+            with ui.row().classes("items-center gap-2"):
+                refs.event_id_label = ui.label("").classes("supporting-text font-mono")
+                refs.status_label = ui.label("").classes("status-text")
+        with ui.row().classes("navigation-actions items-center gap-2"):
+            refs.previous_button = ui.button(
+                "Previous", icon="arrow_back", on_click=lambda: request_navigation(-1)
+            ).props("outline no-caps")
+            refs.next_button = ui.button(
+                "Next", icon="arrow_forward", on_click=lambda: request_navigation(1)
+            ).props("outline no-caps icon-right")
+            ui.button("Save draft", icon="bookmark", on_click=save_current).props(
+                "flat no-caps"
+            ).tooltip("Keep this event's annotations in memory")
+            ui.button(
+                "Export JSONL",
+                icon="download",
+                on_click=export_annotations,
+                color="primary",
+            ).classes("primary-action").props("no-caps unelevated")
+    refs.progress_bar = ui.linear_progress(
+        value=(state.current_index + 1) / len(state.events),
+        color="primary",
+        size="4px",
+        show_value=False,
+    ).classes("event-progress")
+    update_nav_state()
+
+
 def build_navigation() -> None:
     with ui.element("section").classes("navigation-panel w-full"):
-        with ui.row().classes("items-center justify-between gap-3 w-full"):
-            with ui.column().classes("gap-0"):
-                refs.event_index_label = ui.label("").classes("panel-title")
-                with ui.row().classes("items-center gap-2"):
-                    refs.event_id_label = ui.label("").classes("supporting-text font-mono")
-                    refs.status_label = ui.label("").classes("status-text")
-            with ui.row().classes("navigation-actions items-center gap-2"):
-                refs.previous_button = ui.button(
-                    "Previous", icon="arrow_back", on_click=lambda: request_navigation(-1)
-                ).props("outline no-caps")
-                refs.next_button = ui.button(
-                    "Next", icon="arrow_forward", on_click=lambda: request_navigation(1)
-                ).props("outline no-caps icon-right")
-                ui.button("Save draft", icon="bookmark", on_click=save_current).props(
-                    "flat no-caps"
-                ).tooltip("Keep this event's annotations in memory")
-                ui.button(
-                    "Export JSONL",
-                    icon="download",
-                    on_click=export_annotations,
-                    color="primary",
-                ).classes("primary-action").props("no-caps unelevated")
-        refs.progress_bar = ui.linear_progress(
-            value=0,
-            color="primary",
-            size="4px",
-            show_value=False,
-        ).classes("event-progress")
+        event_navigation_controls()
         ui.separator().classes("shortcut-separator")
         shortcut_bar()
 

@@ -161,6 +161,49 @@ def test_keyboard_selection_updates_selection_range_and_text(page: Page, live_se
 
 
 @pytest.mark.e2e
+def test_next_button_renders_the_next_event(page: Page, live_server: str) -> None:
+    page.goto(live_server)
+    first_text = page.locator(".log-box textarea").input_value()
+
+    page.get_by_role("button", name="Next").click()
+
+    expect(page.get_by_text("Event 2 of 7", exact=True)).to_be_visible()
+    expect(page.locator(".log-box textarea")).not_to_have_value(first_text)
+
+
+@pytest.mark.e2e
+def test_native_word_navigation_shortcuts_are_not_intercepted(page: Page, live_server: str) -> None:
+    page.goto(live_server)
+    textarea = page.locator(".log-box textarea")
+    textarea.evaluate("element => { element.focus(); element.setSelectionRange(0, 0); }")
+    page.evaluate(
+        """
+        () => {
+            window.wordNavigationEvents = [];
+            document.addEventListener('keydown', event => {
+                if (event.ctrlKey && event.code === 'ArrowRight') {
+                    window.wordNavigationEvents.push({
+                        shift: event.shiftKey,
+                        prevented: event.defaultPrevented,
+                    });
+                }
+            });
+        }
+        """
+    )
+
+    page.keyboard.press("Control+ArrowRight")
+    page.keyboard.press("Control+Shift+ArrowRight")
+
+    events = page.evaluate("window.wordNavigationEvents")
+    assert events == [
+        {"shift": False, "prevented": False},
+        {"shift": True, "prevented": False},
+    ]
+    expect(page.get_by_text("Event 1 of 7", exact=True)).to_be_visible()
+
+
+@pytest.mark.e2e
 def test_label_chip_assigns_pending_span_without_separate_button(
     page: Page, live_server: str
 ) -> None:
@@ -189,11 +232,31 @@ def test_number_shortcut_assigns_and_undo_removes_span(page: Page, live_server: 
 
     page.keyboard.press("2")
     expect(page.locator(".assignment-row")).to_contain_text("CreatedAt")
+    page.wait_for_timeout(250)
 
     textarea.focus()
     page.keyboard.press("Control+Z")
     expect(page.locator(".assignment-row")).to_have_count(0)
     expect(page.locator(".empty-state")).to_have_text("No spans assigned yet")
+
+
+@pytest.mark.e2e
+def test_save_next_shortcut_persists_draft_and_advances(page: Page, live_server: str) -> None:
+    page.goto(live_server)
+    textarea = page.locator(".log-box textarea")
+    _drag_opening_text(page, textarea)
+    expect(page.locator(".selection-tray")).to_contain_text("Apply a label")
+    page.keyboard.press("1")
+    expect(page.locator(".assignment-row")).to_contain_text("TicketId")
+    page.wait_for_timeout(250)
+
+    textarea.focus()
+    page.keyboard.press("Control+Enter")
+    expect(page.get_by_text("Event 2 of 7", exact=True)).to_be_visible()
+
+    page.get_by_role("button", name="Previous").click()
+    expect(page.get_by_text("Event 1 of 7", exact=True)).to_be_visible()
+    expect(page.locator(".assignment-row")).to_contain_text("TicketId")
 
 
 @pytest.mark.e2e
