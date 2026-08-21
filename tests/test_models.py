@@ -60,3 +60,13 @@ def test_assignment_collection_rejects_overlaps_on_replace():
                 Assignment(start=4, end=9, text="o wor", field="Subject"),
             ]
         )
+
+
+def test_assignment_collection_removes_exact_assignment():
+    collection = AssignmentCollection()
+    assignment = Assignment(start=0, end=5, text="hello", field="Greeting")
+    collection.add(assignment)
+
+    assert collection.remove_exact(assignment)
+    assert collection.get_all() == []
+    assert not collection.remove_exact(assignment)

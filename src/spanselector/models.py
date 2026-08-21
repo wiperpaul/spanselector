@@ -112,6 +112,14 @@ class AssignmentCollection(BaseModel):
             raise IndexError("assignment index out of range")
         self.assignments.pop(index)
 
+    def remove_exact(self, assignment: Assignment) -> bool:
+        """Remove an assignment by value, returning whether it was present."""
+        try:
+            self.assignments.remove(assignment)
+        except ValueError:
+            return False
+        return True
+
     def replace_all(self, assignments: list[Assignment]) -> None:
         replacement = AssignmentCollection()
         for assignment in assignments:
@@ -131,6 +139,7 @@ class AppState(BaseModel):
     selected_schema: str = ""
     schema_fields: list[str] = Field(default_factory=list)
     selected_field: str = ""
+    undo_stack: list[Assignment] = Field(default_factory=list)
 
     def current_event(self) -> EventRecord:
         return self.events[self.current_index]
@@ -153,3 +162,4 @@ class UIRefs(BaseModel):
     total_assignments_label: Any = None
     count_label: Any = None
     selected_field_label: Any = None
+    app_shell: Any = None

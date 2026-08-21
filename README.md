@@ -32,6 +32,7 @@ not infrastructure around accounts, queues, consensus, or model training.
 - UTF-8 JSONL export containing source text, metadata, schema, and annotations
 - Environment-based configuration through Pydantic Settings
 - A responsive NiceGUI interface with reduced-motion support
+- Contextual label actions with focus-scoped keyboard shortcuts and Undo
 
 ## Quick start
 
@@ -95,6 +96,17 @@ colors:
 
 Colors are optional. Missing colors are assigned deterministically. Field names must be non-empty
 and unique, and colors must be six-digit hex values.
+
+## Label spans
+
+Drag across the source text to open the contextual label tray, then click a label to apply it. For
+schemas with up to nine labels, press `1`–`9` while the source text has focus to apply the matching
+visible label directly. `Escape` clears a pending selection and `Ctrl+Z` (or `Cmd+Z`) undoes the
+most recent assignment on the current event.
+
+The compact helper at the bottom of the page opens a complete shortcut reference. Workspace
+shortcuts can be disabled there; label number keys are focus-scoped and shortcuts are ignored in
+editable controls and dialogs.
 
 ## Export format
 

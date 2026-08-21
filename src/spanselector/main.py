@@ -18,6 +18,75 @@ logging.basicConfig(level=getattr(logging, settings.log_level))
 # Load schemas (defaults + YAML files)
 SCHEMAS = load_schemas_from_dir(settings.schema_dir)
 
+WORKSPACE_SHORTCUT_EVENT_JS = """
+(event) => {
+    if (window.spanselectorShortcutsEnabled === false) return;
+
+    const target = event.target;
+    const sourceTextarea = target instanceof HTMLTextAreaElement
+        && target.readOnly
+        && target.closest('.log-box');
+    const editable = target instanceof HTMLInputElement
+        || target instanceof HTMLSelectElement
+        || (target instanceof HTMLTextAreaElement && !sourceTextarea)
+        || target?.isContentEditable;
+    if (editable) return;
+
+    const primary = event.ctrlKey || event.metaKey;
+    let command = null;
+    if (sourceTextarea
+        && !primary
+        && !event.altKey
+        && !event.shiftKey
+        && /^Digit[1-9]$/.test(event.code)) {
+        command = `label:${event.code.slice(-1)}`;
+    } else if (sourceTextarea && event.key === 'Escape') {
+        command = 'clear-selection';
+    } else if (primary && !event.altKey && event.code === 'KeyZ') {
+        command = 'undo';
+    } else if (primary && !event.altKey && event.code === 'KeyS') {
+        command = 'save';
+    } else if (primary && !event.altKey && event.code === 'ArrowLeft') {
+        command = 'previous';
+    } else if (primary && !event.altKey && event.code === 'ArrowRight') {
+        command = 'next';
+    } else if (primary && !event.altKey && event.code === 'Slash') {
+        command = 'show-shortcuts';
+    }
+
+    if (!command) return;
+    event.preventDefault();
+    event.stopPropagation();
+    emit({command});
+}
+"""
+
+CLEAR_BROWSER_SELECTION_JS = """
+(() => {
+    const textarea = document.querySelector('.log-box textarea');
+    if (!textarea) return;
+    const caret = textarea.selectionEnd ?? 0;
+    textarea.setSelectionRange(caret, caret);
+    window.getSelection()?.removeAllRanges();
+})()
+"""
+
+SHORTCUT_GROUPS = {
+    "Selection": [
+        ("1–9", "Apply the matching visible label"),
+        ("Esc", "Clear the pending selection"),
+        ("Ctrl/⌘ Z", "Undo the most recent assignment"),
+    ],
+    "Navigation": [
+        ("Ctrl/⌘ ←", "Previous event"),
+        ("Ctrl/⌘ →", "Next event"),
+    ],
+    "Workspace": [
+        ("Ctrl/⌘ S", "Save the current draft"),
+        ("Ctrl/⌘ /", "Open this shortcut reference"),
+    ],
+}
+
 
 def _select_default_schema() -> str:
     if settings.schema_name in SCHEMAS:
@@ -92,11 +161,12 @@ def set_dirty(value: bool) -> None:
     update_nav_state()
 
 
-def reset_selection_labels() -> None:
-    if refs.selected_text_label is not None:
-        refs.selected_text_label.text = "(none)"
-    if refs.selected_range_label is not None:
-        refs.selected_range_label.text = "0..0"
+def clear_selection_state(*, refresh: bool = True) -> None:
+    state.selection.start = 0
+    state.selection.end = 0
+    state.selection.text = ""
+    if refresh:
+        selection_action_tray.refresh()
 
 
 def set_selected_field(value: str) -> None:
@@ -113,40 +183,96 @@ def has_any_saved_assignments() -> bool:
 
 def handle_selection_change(e) -> None:
     """Handle selection change events and update UI."""
+    if isinstance(e.args, dict):
+        try:
+            if int(e.args.get("end", 0)) <= int(e.args.get("start", 0)):
+                return
+        except (TypeError, ValueError):
+            pass
     if not apply_selection_payload(state.selection, e.args):
         return
-    if refs.selected_text_label is not None:
-        refs.selected_text_label.text = state.selection.text or "(none)"
-    if refs.selected_range_label is not None:
-        refs.selected_range_label.text = f"{state.selection.start}..{state.selection.end}"
+    selection_action_tray.refresh()
 
 
-def add_assignment() -> None:
+def add_assignment(field: str | None = None, *, notify_missing: bool = True) -> Assignment | None:
     if state.selection.end <= state.selection.start:
-        ui.notify("Select a text span first", color="warning")
-        return
+        if notify_missing:
+            ui.notify("Select a text span first", color="warning")
+        return None
+
+    target_field = field or state.selected_field
+    if target_field not in state.schema_fields:
+        ui.notify(f"Unknown label: {target_field}", color="negative")
+        return None
 
     selected_text = state.current_event().text[state.selection.start : state.selection.end]
     if selected_text != state.selection.text:
         ui.notify("Selection is stale; select the span again", color="warning")
-        return
+        return None
 
     try:
         new_assignment = Assignment(
             start=state.selection.start,
             end=state.selection.end,
             text=state.selection.text,
-            field=state.selected_field,
+            field=target_field,
         )
         state.assignment_manager.add(new_assignment)
+        state.undo_stack.append(new_assignment.model_copy())
+        set_selected_field(target_field)
+        clear_selection_state()
         set_dirty(True)
         refresh_views()
         ui.notify(
             f"Assigned '{new_assignment.text}' to {new_assignment.field}",
             color="positive",
         )
+        return new_assignment
     except ValueError as e:
         ui.notify(f"Invalid assignment: {e}", color="negative")
+        return None
+
+
+async def assign_selected_span(field: str, *, notify_missing: bool = True) -> None:
+    if add_assignment(field, notify_missing=notify_missing) is not None:
+        await ui.run_javascript(CLEAR_BROWSER_SELECTION_JS)
+
+
+def undo_last_assignment() -> None:
+    while state.undo_stack:
+        assignment = state.undo_stack.pop()
+        if not state.assignment_manager.remove_exact(assignment):
+            continue
+        set_dirty(True)
+        refresh_views()
+        ui.notify(f"Removed {assignment.field} assignment", color="info")
+        return
+    ui.notify("Nothing to undo on this event", color="warning")
+
+
+async def handle_workspace_shortcut(e) -> None:
+    if not isinstance(e.args, dict):
+        return
+
+    command = e.args.get("command")
+    if isinstance(command, str) and command.startswith("label:"):
+        index = int(command.removeprefix("label:")) - 1
+        if 0 <= index < len(state.schema_fields):
+            await assign_selected_span(state.schema_fields[index], notify_missing=False)
+        return
+    if command == "clear-selection":
+        clear_selection_state()
+        await ui.run_javascript(CLEAR_BROWSER_SELECTION_JS)
+    elif command == "undo":
+        undo_last_assignment()
+    elif command == "save":
+        save_current()
+    elif command == "previous":
+        request_navigation(-1)
+    elif command == "next":
+        request_navigation(1)
+    elif command == "show-shortcuts":
+        await ui.run_javascript("document.querySelector('.shortcut-dialog-native')?.showModal()")
 
 
 def remove_assignment(index: int) -> None:
@@ -185,6 +311,7 @@ def discard_current() -> None:
     state.assignment_manager.replace_all(
         clone_assignments(state.saved_assignments.get(state.current_event().id, []))
     )
+    state.undo_stack.clear()
     set_dirty(False)
     refresh_views()
 
@@ -194,10 +321,8 @@ def load_event(index: int, *, refresh: bool = True) -> None:
     state.assignment_manager.replace_all(
         clone_assignments(state.saved_assignments.get(state.current_event().id, []))
     )
-    state.selection.start = 0
-    state.selection.end = 0
-    state.selection.text = ""
-    reset_selection_labels()
+    state.undo_stack.clear()
+    clear_selection_state(refresh=refresh)
     if refs.text_box is not None:
         refs.text_box.value = state.current_event().text
     set_dirty(False)
@@ -244,6 +369,8 @@ def apply_schema_change(new_schema: str, *, discard_existing: bool) -> None:
             state.saved_assignments[event.id] = []
         state.assignment_manager.replace_all([])
         set_dirty(False)
+    state.undo_stack.clear()
+    clear_selection_state()
     state.selected_schema = new_schema
     state.schema_fields = list(SCHEMAS[state.selected_schema].fields)
     set_selected_field(state.schema_fields[0])
@@ -309,20 +436,46 @@ def refresh_views() -> None:
 
 
 @ui.refreshable
-def field_section() -> None:
-    ui.label("Label").classes("section-label")
-    refs.selected_field_label = ui.label(f"Selected: {state.selected_field}").classes(
-        "supporting-text mb-2"
-    )
+def selection_action_tray() -> None:
+    has_selection = state.selection.end > state.selection.start and bool(state.selection.text)
+    tray_class = "selection-tray is-pending" if has_selection else "selection-tray is-idle"
+    with ui.element("section").classes(tray_class).props("aria-live=polite"):
+        if not has_selection:
+            with ui.row().classes("items-center justify-between gap-3 w-full"):
+                with ui.row().classes("items-center gap-2"):
+                    ui.icon("format_quote", size="18px").classes("selection-icon")
+                    ui.label("Select text to reveal labels").classes("supporting-text")
+                ui.label("Drag or use Shift + Arrow").classes("selection-hint")
+            return
 
-    def on_field_change(e) -> None:
-        set_selected_field(e.value)
+        with ui.row().classes("selection-summary items-start justify-between gap-3 w-full"):
+            with ui.column().classes("gap-1 min-w-0"):
+                ui.label("Selected span").classes("section-label")
+                refs.selected_text_label = ui.label(state.selection.text).classes(
+                    "selection-value selection-text font-mono"
+                )
+            refs.selected_range_label = ui.label(
+                f"{state.selection.start}..{state.selection.end}"
+            ).classes("selection-value selection-range font-mono")
 
-    ui.select(
-        state.schema_fields,
-        value=state.selected_field,
-        on_change=on_field_change,
-    ).classes("w-full")
+        ui.label("Apply a label").classes("section-label")
+        with ui.element("div").classes("label-grid"):
+            colors = get_field_colors()
+            for index, field in enumerate(state.schema_fields, start=1):
+
+                async def apply_field(_event=None, *, target_field: str = field) -> None:
+                    await assign_selected_span(target_field)
+
+                shortcut = str(index) if index <= 9 else ""
+                button_text = f"{shortcut}  {field}" if shortcut else field
+                button = (
+                    ui.button(button_text, on_click=apply_field)
+                    .classes("label-option")
+                    .props("outline no-caps")
+                    .style(f"--label-color: {colors.get(field, '#7c5cfc')}")
+                )
+                if shortcut:
+                    button.props["aria-keyshortcuts"] = shortcut
 
 
 def build_header() -> None:
@@ -337,7 +490,9 @@ def build_header() -> None:
 
 def build_sidebar() -> None:
     ui.label("Annotation setup").classes("panel-title")
-    ui.label("Choose a schema, select text, then assign a label.").classes("supporting-text")
+    ui.label("Choose a schema, then label selections beside the source text.").classes(
+        "supporting-text"
+    )
     ui.separator()
     with ui.row().classes("items-center justify-between w-full"):
         ui.label("Schema").classes("section-label")
@@ -356,7 +511,7 @@ def build_sidebar() -> None:
             schema_select.value = state.selected_schema
             return
         apply_schema_change(new_schema, discard_existing=False)
-        field_section.refresh()
+        selection_action_tray.refresh()
         refresh_views()
 
     schema_select = ui.select(
@@ -365,17 +520,7 @@ def build_sidebar() -> None:
         on_change=on_schema_change,
     ).classes("w-full")
 
-    ui.separator()
-    field_section()
-
     build_schema_confirm_dialog(schema_select)
-
-    ui.button(
-        "Assign selected span",
-        icon="add",
-        on_click=add_assignment,
-        color="primary",
-    ).classes("primary-action w-full mt-4").props("no-caps unelevated")
 
     ui.separator()
     with ui.row().classes("items-center justify-between w-full"):
@@ -399,28 +544,21 @@ def build_main_panel() -> None:
                 .props("outlined readonly rows=10")
                 .classes("w-full log-box")
             )
-            # Capturing while the browser is still emitting `select` events can rerender
-            # the textarea mid-drag and collapse the range. Wait for the completed pointer
-            # or keyboard interaction and read the range synchronously in the client.
-            for event_name in ("pointerup", "keyup"):
-                refs.text_box.on(
-                    event_name,
-                    handle_selection_change,
-                    js_handler=CAPTURE_SELECTION_EVENT_JS,
-                )
+            refs.text_box.on(
+                "select",
+                handle_selection_change,
+                throttle=0.12,
+                leading_events=False,
+                trailing_events=True,
+                js_handler=CAPTURE_SELECTION_EVENT_JS,
+            )
+            refs.text_box.on(
+                "keyup",
+                handle_selection_change,
+                js_handler=CAPTURE_SELECTION_EVENT_JS,
+            )
 
-            with ui.element("section").classes("selection-panel w-full"):
-                ui.label("Current selection").classes("section-label")
-                with ui.row().classes("items-center gap-4 w-full"):
-                    ui.label("Range").classes("metadata-label")
-                    refs.selected_range_label = ui.label("0..0").classes(
-                        "selection-value font-mono"
-                    )
-                with ui.row().classes("items-center gap-4 w-full"):
-                    ui.label("Text").classes("metadata-label")
-                    refs.selected_text_label = ui.label("(none)").classes(
-                        "selection-value font-mono truncate flex-grow"
-                    )
+            selection_action_tray()
 
             ui.separator()
             ui.label("Annotated preview").classes("panel-title")
@@ -428,6 +566,35 @@ def build_main_panel() -> None:
 
         with ui.element("aside").classes("setup-panel"):
             build_sidebar()
+
+
+@ui.refreshable
+def shortcut_bar() -> None:
+    with ui.row().classes("shortcut-bar items-center justify-between gap-3 w-full"):
+        with ui.row().classes("shortcut-items items-center gap-4"):
+            ui.label("Shortcuts").classes("shortcut-title")
+            for keys, description in [
+                ("1–9", "Label"),
+                ("Esc", "Clear"),
+                ("Ctrl/⌘ Z", "Undo"),
+                ("Ctrl/⌘ ←/→", "Move"),
+            ]:
+                with ui.row().classes("shortcut-item items-center gap-1"):
+                    ui.label(keys).classes("keycap")
+                    ui.label(description).classes("shortcut-description")
+        with ui.row().classes("items-center gap-2"):
+            ui.badge("On").classes("shortcut-status")
+            ui.html(
+                """
+                <button type="button" class="shortcut-open-button"
+                    aria-keyshortcuts="Control+/"
+                    onclick="document.querySelector('.shortcut-dialog-native').showModal()">
+                    <span class="material-icons" aria-hidden="true">keyboard</span>
+                    All shortcuts
+                </button>
+                """,
+                sanitize=False,
+            )
 
 
 def build_navigation() -> None:
@@ -460,6 +627,54 @@ def build_navigation() -> None:
             size="4px",
             show_value=False,
         ).classes("event-progress")
+        ui.separator().classes("shortcut-separator")
+        shortcut_bar()
+
+
+def build_shortcuts_dialog() -> None:
+    groups = "".join(
+        f'<h3 class="section-label shortcut-group-title">{escape(group)}</h3>'
+        '<div class="shortcut-list">'
+        + "".join(
+            '<div class="shortcut-reference-row">'
+            f'<span class="shortcut-reference-description">{escape(description)}</span>'
+            f'<span class="keycap">{escape(keys)}</span>'
+            "</div>"
+            for keys, description in shortcuts
+        )
+        + "</div>"
+        for group, shortcuts in SHORTCUT_GROUPS.items()
+    )
+    ui.html(
+        f"""
+        <dialog class="shortcut-dialog-native" aria-labelledby="shortcut-dialog-title">
+            <div class="shortcut-dialog-header">
+                <div>
+                    <h2 id="shortcut-dialog-title" class="dialog-title">Keyboard shortcuts</h2>
+                    <p class="supporting-text">Keep labeling actions close to the source text.</p>
+                </div>
+                <button type="button" class="shortcut-close-button"
+                    aria-label="Close shortcut reference"
+                    onclick="this.closest('dialog').close()">
+                    <span class="material-icons" aria-hidden="true">close</span>
+                </button>
+            </div>
+            <label class="shortcut-toggle">
+                <input class="shortcut-toggle-input" type="checkbox" checked
+                    onchange="window.spanselectorShortcutsEnabled = this.checked;
+                        const badge = document.querySelector('.shortcut-status');
+                        if (badge) badge.textContent = this.checked ? 'On' : 'Off';">
+                <span>Enable workspace shortcuts</span>
+            </label>
+            <p class="shortcut-note">
+                Number keys only apply labels while the source text has focus.
+                Shortcuts are ignored in editable controls and dialogs.
+            </p>
+            {groups}
+        </dialog>
+        """,
+        sanitize=False,
+    )
 
 
 def build_confirm_dialog() -> None:
@@ -496,7 +711,7 @@ def build_schema_confirm_dialog(schema_select) -> None:
                         return
                     apply_schema_change(state.pending_schema, discard_existing=True)
                     schema_select.value = state.selected_schema
-                    field_section.refresh()
+                    selection_action_tray.refresh()
                     refresh_views()
                     state.pending_schema = None
 
@@ -646,14 +861,31 @@ def create_ui() -> None:
             line-height: 1.6;
             padding: 18px !important;
         }
-        .selection-panel {
+        .selection-tray {
             display: flex;
             flex-direction: column;
-            gap: 10px;
-            padding: 16px;
-            border: 1px solid rgba(124, 92, 252, 0.35);
+            gap: 12px;
+            width: 100%;
+            min-height: 54px;
+            padding: 14px 16px;
+            border: 1px solid var(--border);
             border-radius: 14px;
+            background: #101014;
+            transition: border-color 160ms ease, background-color 160ms ease;
+        }
+        .selection-tray.is-pending {
+            border-color: rgba(124, 92, 252, 0.55);
             background: var(--primary-soft);
+        }
+        .selection-icon {
+            color: #8b8b96;
+        }
+        .selection-hint {
+            color: #6f6f7a;
+            font-size: 11px;
+        }
+        .selection-summary {
+            min-width: 0;
         }
         .metadata-label {
             width: 52px;
@@ -667,6 +899,39 @@ def create_ui() -> None:
             background: rgba(12, 12, 15, 0.55);
             color: #c4b5fd;
             font-size: 12px;
+        }
+        .selection-text {
+            max-width: 100%;
+            overflow: hidden;
+            color: #e9e5ff;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .selection-range {
+            flex: 0 0 auto;
+        }
+        .label-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 8px;
+            width: 100%;
+        }
+        .label-option {
+            min-width: 0;
+            justify-content: flex-start;
+            border-color: color-mix(in srgb, var(--label-color) 58%, #2b2b33) !important;
+            color: #e7e7ec !important;
+            font-size: 12px;
+        }
+        .label-option::before {
+            background: var(--label-color) !important;
+            opacity: 0.08 !important;
+        }
+        .label-option .q-btn__content {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
         }
         .preview-panel {
             min-height: 112px;
@@ -739,6 +1004,170 @@ def create_ui() -> None:
             border-radius: 999px;
             opacity: 0.75;
         }
+        .shortcut-separator {
+            margin-top: 14px;
+        }
+        .shortcut-bar {
+            min-height: 38px;
+            padding-top: 10px;
+        }
+        .shortcut-title {
+            color: #d6d6dc;
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+        }
+        .shortcut-item {
+            white-space: nowrap;
+        }
+        .keycap {
+            padding: 3px 7px;
+            border: 1px solid var(--border-strong);
+            border-bottom-color: #50505c;
+            border-radius: 6px;
+            background: #101014;
+            color: #d8d1ff;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 10px;
+            line-height: 1.2;
+        }
+        .shortcut-description, .shortcut-reference-description, .shortcut-note {
+            color: var(--text-muted);
+            font-size: 11px;
+        }
+        .shortcut-status {
+            border: 1px solid var(--border-strong);
+            background: transparent !important;
+            color: var(--text-muted) !important;
+            font-size: 9px;
+        }
+        .shortcut-dialog-native {
+            width: min(92vw, 560px);
+            max-height: 86vh;
+            border: 1px solid var(--border-strong);
+            border-radius: 16px;
+            background: #17171c;
+            color: var(--text);
+            overflow-y: auto;
+            padding: 24px;
+        }
+        .shortcut-dialog-native::backdrop {
+            background: rgb(0 0 0 / 62%);
+            backdrop-filter: blur(2px);
+        }
+        .shortcut-dialog-header {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 16px;
+            margin-bottom: 16px;
+        }
+        .shortcut-dialog-header p, .shortcut-dialog-header h2 {
+            margin: 0;
+        }
+        .shortcut-open-button, .shortcut-close-button {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border: 0;
+            background: transparent;
+            color: #b9adff;
+            font: inherit;
+            cursor: pointer;
+        }
+        .shortcut-open-button {
+            gap: 7px;
+            min-height: 32px;
+            padding: 4px 8px;
+            border-radius: 6px;
+        }
+        .shortcut-open-button:hover, .shortcut-close-button:hover {
+            background: rgb(124 92 252 / 12%);
+        }
+        .shortcut-open-button .material-icons {
+            font-size: 18px;
+        }
+        .shortcut-close-button {
+            width: 32px;
+            height: 32px;
+            border-radius: 50%;
+        }
+        .shortcut-toggle {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            width: fit-content;
+            color: var(--text);
+            font-size: 14px;
+            cursor: pointer;
+            user-select: none;
+        }
+        .shortcut-toggle-input {
+            position: relative;
+            width: 34px;
+            height: 20px;
+            margin: 0;
+            border: 1px solid var(--border-strong);
+            border-radius: 999px;
+            appearance: none;
+            background: #24242c;
+            cursor: pointer;
+            transition: background 140ms ease, border-color 140ms ease;
+        }
+        .shortcut-toggle-input::after {
+            position: absolute;
+            top: 3px;
+            left: 3px;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #d6d3e2;
+            content: "";
+            transition: transform 140ms ease;
+        }
+        .shortcut-toggle-input:checked {
+            border-color: var(--primary);
+            background: var(--primary);
+        }
+        .shortcut-toggle-input:checked::after {
+            transform: translateX(14px);
+            background: white;
+        }
+        .dialog-title {
+            color: var(--text);
+            font-size: 20px;
+            font-weight: 600;
+        }
+        .shortcut-note {
+            display: block;
+            margin: 16px 0;
+            padding: 10px 12px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: #101014;
+            line-height: 1.5;
+        }
+        .shortcut-group-title {
+            margin: 16px 0 6px;
+        }
+        .shortcut-list {
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            overflow: hidden;
+        }
+        .shortcut-reference-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            min-height: 42px;
+            padding: 8px 12px;
+            border-bottom: 1px solid var(--border);
+        }
+        .shortcut-reference-row:last-child {
+            border-bottom: 0;
+        }
         :focus-visible {
             outline: 2px solid #a78bfa !important;
             outline-offset: 3px;
@@ -752,12 +1181,16 @@ def create_ui() -> None:
             .workspace-grid { grid-template-columns: 1fr; }
             .setup-panel { position: static; }
             .navigation-actions { width: 100%; }
+            .shortcut-items { gap: 8px; }
+            .shortcut-description { display: none; }
         }
         @media (max-width: 600px) {
             .hero { gap: 16px; }
             .scope-badge { display: none; }
             .content-panel, .setup-panel { padding: 18px; }
             .navigation-actions .q-btn { flex: 1 1 auto; }
+            .label-grid { grid-template-columns: 1fr 1fr; }
+            .shortcut-item:nth-of-type(n+4) { display: none; }
         }
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after {
@@ -770,11 +1203,22 @@ def create_ui() -> None:
         </style>
         """
     )
-    with ui.column().classes("app-shell"):
+    refs.app_shell = (
+        ui.column()
+        .classes("app-shell")
+        .props("tabindex=0")
+        .on(
+            "keydown",
+            handle_workspace_shortcut,
+            js_handler=WORKSPACE_SHORTCUT_EVENT_JS,
+        )
+    )
+    with refs.app_shell:
         build_header()
         build_main_panel()
         build_navigation()
         build_confirm_dialog()
+        build_shortcuts_dialog()
     load_event(state.current_index, refresh=False)
 
 

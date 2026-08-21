@@ -6,7 +6,7 @@ increments are ordered by how directly they improve trust in the annotation loop
 ## Next
 
 - Add import/export round-trip validation and an explicit export summary.
-- Add keyboard-first labeling and accessible shortcuts for repeated review work.
+- Add project-level shortcut remapping beyond the current focus-scoped defaults and enable switch.
 - Move UI state into a per-client session before supporting more than one browser client.
 - Add a lightweight persistence adapter interface, with local SQLite as the first optional backend.
 - Expand browser-level coverage from selection to navigation prompts and downloads.

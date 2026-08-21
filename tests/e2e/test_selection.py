@@ -29,8 +29,39 @@ def _available_port() -> int:
         return int(sock.getsockname()[1])
 
 
-@pytest.fixture(scope="session")
+def _drag_opening_text(page: Page, textarea) -> None:
+    """Drag across the first few characters using the rendered font metrics."""
+    textarea.scroll_into_view_if_needed()
+    points = textarea.evaluate(
+        """
+        element => {
+            const style = getComputedStyle(element);
+            const rect = element.getBoundingClientRect();
+            const canvas = document.createElement('canvas');
+            const context = canvas.getContext('2d');
+            context.font = style.font;
+            const width = context.measureText(element.value.slice(0, 8)).width;
+            const paddingLeft = parseFloat(style.paddingLeft) || 0;
+            const paddingTop = parseFloat(style.paddingTop) || 0;
+            const lineHeight = parseFloat(style.lineHeight)
+                || (parseFloat(style.fontSize) || 16) * 1.2;
+            return {
+                startX: rect.left + paddingLeft + 1,
+                endX: rect.left + paddingLeft + width,
+                y: rect.top + paddingTop + lineHeight / 2,
+            };
+        }
+        """
+    )
+    page.mouse.move(points["startX"], points["y"])
+    page.mouse.down()
+    page.mouse.move(points["endX"], points["y"], steps=8)
+    page.mouse.up()
+
+
+@pytest.fixture
 def live_server() -> Iterator[str]:
+    """Run an isolated app because the local workbench has process-scoped state."""
     port = _available_port()
     base_url = f"http://127.0.0.1:{port}"
     env = os.environ.copy()
@@ -86,33 +117,7 @@ def test_pointer_drag_updates_selection_range_and_text(page: Page, live_server: 
     textarea = page.locator(".log-box textarea")
     expect(textarea).to_be_visible()
 
-    # Locate the first line using the control's real font metrics, then perform the
-    # same down/move/up sequence as a user dragging across its opening characters.
-    points = textarea.evaluate(
-        """
-        element => {
-            const style = getComputedStyle(element);
-            const rect = element.getBoundingClientRect();
-            const canvas = document.createElement('canvas');
-            const context = canvas.getContext('2d');
-            context.font = style.font;
-            const width = context.measureText(element.value.slice(0, 8)).width;
-            const paddingLeft = parseFloat(style.paddingLeft) || 0;
-            const paddingTop = parseFloat(style.paddingTop) || 0;
-            const lineHeight = parseFloat(style.lineHeight)
-                || (parseFloat(style.fontSize) || 16) * 1.2;
-            return {
-                startX: rect.left + paddingLeft + 1,
-                endX: rect.left + paddingLeft + width,
-                y: rect.top + paddingTop + lineHeight / 2,
-            };
-        }
-        """
-    )
-    page.mouse.move(points["startX"], points["y"])
-    page.mouse.down()
-    page.mouse.move(points["endX"], points["y"], steps=8)
-    page.mouse.up()
+    _drag_opening_text(page, textarea)
 
     page.wait_for_timeout(250)
     selection = textarea.evaluate(
@@ -125,10 +130,10 @@ def test_pointer_drag_updates_selection_range_and_text(page: Page, live_server: 
         """
     )
     assert selection["end"] > selection["start"]
-    expect(page.locator(".selection-value").nth(0)).to_have_text(
+    expect(page.locator(".selection-range")).to_have_text(
         f"{selection['start']}..{selection['end']}"
     )
-    expect(page.locator(".selection-value").nth(1)).to_have_text(selection["text"])
+    expect(page.locator(".selection-text")).to_have_text(selection["text"])
 
 
 @pytest.mark.e2e
@@ -151,5 +156,75 @@ def test_keyboard_selection_updates_selection_range_and_text(page: Page, live_se
 
     assert selection["start"] == 0
     assert selection["text"]
-    expect(page.locator(".selection-value").nth(0)).to_have_text(f"0..{selection['end']}")
-    expect(page.locator(".selection-value").nth(1)).to_have_text(selection["text"])
+    expect(page.locator(".selection-range")).to_have_text(f"0..{selection['end']}")
+    expect(page.locator(".selection-text")).to_have_text(selection["text"])
+
+
+@pytest.mark.e2e
+def test_label_chip_assigns_pending_span_without_separate_button(
+    page: Page, live_server: str
+) -> None:
+    page.goto(live_server)
+    textarea = page.locator(".log-box textarea")
+    _drag_opening_text(page, textarea)
+    selected_text = textarea.evaluate(
+        "element => element.value.slice(element.selectionStart, element.selectionEnd)"
+    )
+
+    expect(page.get_by_role("button", name="1 TicketId")).to_be_visible()
+    expect(page.get_by_role("button", name="Assign selected span")).to_have_count(0)
+    page.get_by_role("button", name="1 TicketId").click()
+
+    expect(page.locator(".assignment-row")).to_contain_text("TicketId")
+    expect(page.locator(".assignment-row")).to_contain_text(selected_text)
+    expect(page.locator(".selection-tray")).to_contain_text("Select text to reveal labels")
+
+
+@pytest.mark.e2e
+def test_number_shortcut_assigns_and_undo_removes_span(page: Page, live_server: str) -> None:
+    page.goto(live_server)
+    textarea = page.locator(".log-box textarea")
+    _drag_opening_text(page, textarea)
+    expect(page.locator(".selection-tray")).to_contain_text("Apply a label")
+
+    page.keyboard.press("2")
+    expect(page.locator(".assignment-row")).to_contain_text("CreatedAt")
+
+    textarea.focus()
+    page.keyboard.press("Control+Z")
+    expect(page.locator(".assignment-row")).to_have_count(0)
+    expect(page.locator(".empty-state")).to_have_text("No spans assigned yet")
+
+
+@pytest.mark.e2e
+def test_shortcut_reference_is_available_from_bottom_helper(page: Page, live_server: str) -> None:
+    page.goto(live_server)
+
+    expect(page.locator(".shortcut-bar")).to_contain_text("1–9")
+    page.get_by_role("button", name="All shortcuts").click()
+    expect(page.get_by_text("Keyboard shortcuts", exact=True)).to_be_visible()
+    expect(page.get_by_text("Enable workspace shortcuts", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Close shortcut reference").click()
+    expect(page.get_by_text("Keyboard shortcuts", exact=True)).to_be_hidden()
+
+
+@pytest.mark.e2e
+def test_shortcuts_can_be_disabled_from_reference(page: Page, live_server: str) -> None:
+    page.goto(live_server)
+    page.get_by_role("button", name="All shortcuts").click()
+    toggle = page.locator(".shortcut-toggle-input")
+    toggle.click()
+    expect(page.locator(".shortcut-status")).to_have_text("Off")
+    page.get_by_role("button", name="Close shortcut reference").click()
+    expect(page.get_by_text("Keyboard shortcuts", exact=True)).to_be_hidden()
+
+    textarea = page.locator(".log-box textarea")
+    _drag_opening_text(page, textarea)
+    native_selection = textarea.evaluate(
+        "element => ({start: element.selectionStart, end: element.selectionEnd})"
+    )
+    assert native_selection["end"] > native_selection["start"]
+    expect(page.locator(".selection-tray")).to_contain_text("Apply a label")
+    page.keyboard.press("1")
+    expect(page.locator(".assignment-row")).to_have_count(0)
+    expect(page.locator(".selection-tray")).to_contain_text("Apply a label")

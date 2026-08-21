@@ -10,10 +10,12 @@ from .models import Selection
 
 CAPTURE_SELECTION_EVENT_JS = """
 (event) => {
-    const textarea = event.target instanceof HTMLTextAreaElement
-        ? event.target
-        : event.currentTarget?.querySelector?.('textarea');
-    if (!textarea) return;
+    const target = event.target;
+    const logBox = target instanceof Element ? target.closest('.log-box') : null;
+    const textarea = target instanceof HTMLTextAreaElement
+        ? target
+        : logBox?.querySelector?.('textarea');
+    if (!textarea || !textarea.readOnly || !textarea.closest('.log-box')) return;
 
     const domStart = textarea.selectionStart ?? 0;
     const domEnd = textarea.selectionEnd ?? 0;
