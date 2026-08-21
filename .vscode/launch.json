@@ -1,0 +1,23 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "NiceGUI: Python + External Browser",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "spanselector.main",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true,
+      "env": {
+        "PYTHONUNBUFFERED": "1",
+        "PYTHONPATH": "${workspaceFolder}/src"
+      },
+      "serverReadyAction": {
+        "pattern": "NiceGUI ready to go on\\s+http://\\S+:([0-9]+)",
+        "uriFormat": "http://127.0.0.1:%s",
+        "action": "openExternally"
+      }
+    }
+  ]
+}

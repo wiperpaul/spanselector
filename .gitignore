@@ -5,8 +5,8 @@ __pycache__/
 .venv/
 .env
 .env.local
-.vscode/
-.devcontainer/
+#.vscode/
+# .devcontainer/
 # uv
 .ruff_cache/
 .mypy_cache/
@@ -15,6 +15,11 @@ __pycache__/
 .pytest_cache/
 .coverage
 htmlcov/
+test-results/
+.test-tmp/
+.uv-cache/
+dist/
+build/
 
 # Editor files
 *.swp

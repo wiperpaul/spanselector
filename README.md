@@ -1,55 +1,180 @@
-# span-annotator
+# spanselector
 
-An interactive UI tool to annotate unstrcutured logs. 
+[![CI](https://github.com/wiperpaul/span-annotator/actions/workflows/ci.yml/badge.svg)](https://github.com/wiperpaul/span-annotator/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python 3.11–3.14](https://img.shields.io/badge/Python-3.11%E2%80%933.14-3776AB.svg)](pyproject.toml)
 
-Select spans from log text and assign them to schema fields. Built with NiceGUI and Pydantic. 
+A small, Python-native workbench for turning unstructured text into reviewable span annotations.
 
-Users can Import Data and give Schemas they would like to annotate against.
+> **Alpha:** spanselector is a local, single-user prototype. Drafts live in process memory until
+> you export them. It is not yet a hosted labeling platform or a persistence layer.
 
+## Why this exists
 
+Human-in-the-loop experiments often need a focused review surface long before they need a full
+annotation platform. spanselector keeps that first loop deliberately small:
 
-### Dev Container (VS Code)
+1. Load text records from a common local format.
+2. Define labels in a readable YAML schema.
+3. Select a span and assign a label.
+4. Review annotations in context.
+5. Export the labeled dataset as JSONL.
 
-1. Install [VS Code](https://code.visualstudio.com/) and the [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers).
+The useful part to showcase is the seam between Python data models and a human review workflow,
+not infrastructure around accounts, queues, consensus, or model training.
 
-2. Open the project in VS Code, then click the green remote indicator in the bottom-left and select "Reopen in Container".
+## Features
 
-3. The dev container will build automatically with all dependencies installed.
+- CSV, TSV, JSONL, NDJSON, and plain-text input
+- Schema-driven labels with validated, deterministic colors
+- Offset-based span annotations with overlap protection
+- Multiple-event navigation with unsaved-change prompts
+- UTF-8 JSONL export containing source text, metadata, schema, and annotations
+- Environment-based configuration through Pydantic Settings
+- A responsive NiceGUI interface with reduced-motion support
+- Contextual label actions with focus-scoped keyboard shortcuts and Undo
 
-4. Run the app inside the container:
+## Quick start
+
+The project uses [uv](https://docs.astral.sh/uv/), but a regular editable install also works.
 
 ```bash
-python -m spanselector.main
+git clone https://github.com/wiperpaul/span-annotator.git
+cd span-annotator
+uv sync --extra dev
+uv run spanselector
 ```
 
-### Docker (Standalone)
-
-Build and run the containerized app:
+Open <http://localhost:8080>. To use pip instead:
 
 ```bash
-# Using docker-compose (recommended)
-docker-compose up
-
-# Or with plain Docker
-docker build -f .devcontainer/Dockerfile -t spanselector .
-docker run -p 8080:8080 spanselector
+python -m venv .venv
+python -m pip install -e ".[dev]"
+spanselector
 ```
 
-### Configuration
-
-For experimenting you can use `.env.example` to `.env` and customize:
+### Docker
 
 ```bash
-cp .env.example .env
+docker compose up --build
 ```
 
-Available settings:
-- `SCHEMA_NAME` — Default schema to load on startup
-- `SCHEMA_DIR` — Directory with schema YAML files
-- `SAMPLE_CSV` — CSV file for sample input data
+The container runs as a non-root user and exposes the app on port `8080`.
+
+## Configure the dataset
+
+Copy `.env.example` to `.env`, then point `DATA_PATH` at a local input file. CSV, TSV, JSONL,
+NDJSON, and TXT are supported. The legacy `SAMPLE_CSV` name is still accepted.
+
+```dotenv
+SCHEMA_NAME=Customer Support Ticket
+SCHEMA_DIR=src/spanselector/schemas
+DATA_PATH=src/spanselector/data/sample.csv
+HOST=127.0.0.1
+PORT=8080
+```
+
+Structured files need a text column named `text`, `message`, `log`, `content`, `body`, `raw`,
+`event`, or `payload`. IDs are read from `event_id`, `eventid`, or `id`; otherwise stable row-based
+IDs are generated. Duplicate IDs are rejected because they would make annotation ownership
+ambiguous.
+
+## Define a schema
+
+Place YAML files in `SCHEMA_DIR`:
+
+```yaml
+name: Customer Support Ticket
+fields:
+  - CustomerName
+  - Product
+  - IssueSummary
+  - Priority
+colors:
+  Priority: "#f59e0b"
+```
+
+Colors are optional. Missing colors are assigned deterministically. Field names must be non-empty
+and unique, and colors must be six-digit hex values.
+
+## Label spans
+
+Drag across the source text to open the contextual label tray, then click a label to apply it. For
+schemas with up to nine labels, press `1`–`9` while the source text has focus to apply the matching
+visible label directly. `Escape` clears a pending selection and `Ctrl+Z` (or `Cmd+Z`) undoes the
+most recent assignment on the current event. `Ctrl+Enter` (or `Cmd+Enter`) saves the current draft
+and advances to the next event.
+
+The compact helper at the bottom of the page opens a complete shortcut reference. Workspace
+shortcuts can be disabled there; label number keys are focus-scoped and shortcuts are ignored in
+editable controls and dialogs. Native text navigation always wins in the source: combinations such
+as `Ctrl+Left/Right` and `Ctrl+Shift+Left/Right` continue to move or extend the selection by word.
+
+## Export format
+
+`Export JSONL` includes every input event, including events without annotations. Offsets use Python
+slice semantics: `start` is inclusive and `end` is exclusive.
+
+```json
+{"id":"ticket-17","text":"Alex cannot sign in","metadata":{"source":"email"},"schema":"Customer Support Ticket","annotations":[{"start":0,"end":4,"text":"Alex","field":"CustomerName"}]}
+```
+
+Including the selected text alongside offsets makes downstream integrity checks straightforward.
+
+## Project boundary
+
+Included now: a trustworthy local annotation loop, clear import/export contracts, and extension
+points for schemas and data sources.
+
+Intentionally deferred: authentication, multi-user isolation, server-side persistence, annotation
+queues, reviewer consensus, model inference, active learning, and deployment hardening. Those are
+valuable only after the local workflow proves useful.
+
+## Development
+
+```bash
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy src/spanselector
+uv build
+```
+
+Selection is also covered by a real pointer-drag test in Chromium and Firefox. Browser binaries are
+an explicit extra so the regular unit-test setup stays lightweight:
+
+```bash
+uv sync --extra dev --extra e2e
+uv run playwright install chromium firefox
+uv run pytest tests/e2e --run-e2e --browser chromium --browser firefox --no-cov
+```
+
+> [!WARNING]
+> Text selection is currently unreliable in VS Code's Integrated Browser even though the same app
+> works in external Firefox and Chromium. Treat the integrated viewer as unsupported for annotation
+> testing for now.
+
+For a manual pass in VS Code, choose `NiceGUI: Python + External Browser` in **Run and Debug** and
+press F5. The launch configuration opens the app in your system browser. Drag across the source
+text and confirm that both the range and selected text update; repeat with Ctrl+A to cover keyboard
+selection.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the contribution workflow and [ROADMAP.md](ROADMAP.md)
+for the next scoped increments.
+
+## Credits and design references
+
+spanselector is built with NiceGUI, Pydantic, Pydantic Settings, and PyYAML. Direct dependencies and
+their licenses are listed in [THIRD_PARTY.md](THIRD_PARTY.md); the lockfile records the complete
+resolved dependency graph.
+
+The interface takes principle-level inspiration from
+[Motion](https://motion.dev/),
+[Revolut's published design principles](https://www.revolut.com/blog/post/our-top-5-design-principles-at-revolut/),
+and [Kokonut UI](https://kokonutui.com/): purposeful motion, strong hierarchy, quiet surfaces, and
+clear action states. No source components, brand assets, or proprietary typefaces are copied, and
+this project is not affiliated with those projects or companies.
 
 ## License
-This project is released under the MIT License — see the `LICENSE` file for details.
 
-## Attribution
-This project is independent and not affiliated with the NiceGUI project. It uses NiceGUI and Pydantic; see `pyproject.toml` for dependency details.
+Released under the [MIT License](LICENSE).

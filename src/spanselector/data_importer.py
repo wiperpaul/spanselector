@@ -12,7 +12,7 @@ _sample_text_default = (
     "10.2.40.77 port 55122 ssh2"
 )
 
-_ID_KEYS = ("event_id", "eventid", "id", "eventId", "EventId", "EventID")
+_ID_KEYS = ("event_id", "eventid", "id")
 _TEXT_KEYS = ("text", "message", "log", "content", "body", "raw", "event", "payload")
 
 
@@ -54,15 +54,14 @@ def _guess_text_column(fieldnames: list[str]) -> str | None:
     return None
 
 
-def _row_to_event_id(
-    row: dict[str, str], index: int, id_column: str | None = None
-) -> str:
+def _row_to_event_id(row: dict[str, str], index: int, id_column: str | None = None) -> str:
     if id_column:
         value = row.get(id_column)
         if value:
             return str(value)
+    normalized = {_normalize(key): value for key, value in row.items()}
     for key in _ID_KEYS:
-        value = row.get(key)
+        value = normalized.get(key)
         if value:
             return str(value)
     return f"event-{index + 1}"
@@ -82,9 +81,7 @@ def _iter_csv_rows(
     return fieldnames, rows
 
 
-def _iter_jsonl_rows(
-    path: Path, *, encoding: str
-) -> tuple[list[str], list[dict[str, str]]]:
+def _iter_jsonl_rows(path: Path, *, encoding: str) -> tuple[list[str], list[dict[str, str]]]:
     rows: list[dict[str, str]] = []
     fieldnames: list[str] = []
     with path.open(encoding=encoding) as f:
@@ -118,17 +115,12 @@ def load_events(
     path = Path(path)
     try:
         if not path.exists():
-            logging.warning(
-                "Sample CSV not found at %s, using default sample event", path
-            )
-            return [EventRecord(id="event-1", text=_sample_text_default, meta={})]
+            raise FileNotFoundError(f"Data file not found: {path}")
 
         suffix = path.suffix.lower()
         if suffix in {".csv", ".tsv"}:
             chosen_delimiter = delimiter or ("\t" if suffix == ".tsv" else ",")
-            fieldnames, rows = _iter_csv_rows(
-                path, delimiter=chosen_delimiter, encoding=encoding
-            )
+            fieldnames, rows = _iter_csv_rows(path, delimiter=chosen_delimiter, encoding=encoding)
         elif suffix in {".jsonl", ".ndjson"}:
             fieldnames, rows = _iter_jsonl_rows(path, encoding=encoding)
         elif suffix in {".txt"}:
@@ -145,8 +137,7 @@ def load_events(
         if not resolved_text_column:
             available = ", ".join(fieldnames)
             raise ValueError(
-                "Unable to infer text column. "
-                f"Provide text_column. Available columns: {available}"
+                f"Unable to infer text column. Provide text_column. Available columns: {available}"
             )
 
         resolved_id_column = (
@@ -154,6 +145,7 @@ def load_events(
         )
 
         events: list[EventRecord] = []
+        seen_ids: set[str] = set()
         for idx, row in enumerate(rows):
             if max_rows is not None and len(events) >= max_rows:
                 break
@@ -161,6 +153,9 @@ def load_events(
             if not text:
                 continue
             event_id = _row_to_event_id(row, idx, resolved_id_column)
+            if event_id in seen_ids:
+                raise ValueError(f"Duplicate event id '{event_id}' in {path}")
+            seen_ids.add(event_id)
             meta = {k: (v or "") for k, v in row.items()}
             events.append(EventRecord(id=event_id, text=text, meta=meta))
 
@@ -177,6 +172,10 @@ def load_sample_text(path: Path) -> str:
 
     Falls back to a small default string if the file is missing.
     """
-    events = load_events(path)
+    try:
+        events = load_events(path)
+    except FileNotFoundError:
+        logging.warning("Sample data not found at %s, using built-in text", path)
+        return _sample_text_default
     parts = [event.text for event in events if event.text]
     return "\n".join(parts) if parts else _sample_text_default
