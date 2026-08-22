@@ -1,0 +1,574 @@
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+from nicegui import ui
+
+from .browser import (
+    CLEAR_BROWSER_SELECTION_JS,
+    SHORTCUT_BAR_ITEMS,
+    SHORTCUT_GROUPS,
+    WORKSPACE_SHORTCUT_EVENT_JS,
+)
+from .configuration import settings
+from .data_importer import load_events
+from .exporter import annotations_to_jsonl
+from .models import Assignment, UIRefs
+from .presentation import render_annotated_text, render_shortcut_dialog
+from .schema_loader import load_schemas_from_dir
+from .selection import CAPTURE_SELECTION_EVENT_JS, apply_selection_payload
+from .session import (
+    AnnotationSession,
+    SelectionRequiredError,
+    StaleSelectionError,
+    UnknownLabelError,
+)
+from .theme import configure_theme
+
+logger = logging.getLogger(__name__)
+
+# Load schemas (defaults + YAML files)
+SCHEMAS = load_schemas_from_dir(settings.schema_dir)
+session = AnnotationSession.create(
+    load_events(Path(settings.data_path)),
+    SCHEMAS,
+    settings.schema_name,
+)
+state = session.state
+refs = UIRefs()
+
+
+def get_field_colors() -> dict[str, str]:
+    """Get color palette for the currently selected schema."""
+    return session.field_colors
+
+
+def update_nav_state() -> None:
+    if refs.event_index_label is not None:
+        refs.event_index_label.text = f"Event {state.current_index + 1} of {len(state.events)}"
+    if refs.event_id_label is not None:
+        refs.event_id_label.text = state.current_event().id
+    if refs.status_label is not None:
+        refs.status_label.text = "Unsaved changes" if state.dirty else "Draft kept in session"
+    if refs.progress_bar is not None:
+        refs.progress_bar.value = (state.current_index + 1) / len(state.events)
+    if refs.previous_button is not None:
+        refs.previous_button.set_enabled(state.current_index > 0)
+    if refs.next_button is not None:
+        refs.next_button.set_enabled(state.current_index < len(state.events) - 1)
+
+
+def total_assignment_count() -> int:
+    return session.total_assignment_count()
+
+
+def update_counts() -> None:
+    count = len(state.assignment_manager.get_all())
+    if refs.total_assignments_label is not None:
+        refs.total_assignments_label.text = f"{total_assignment_count()} total"
+    if refs.count_label is not None:
+        refs.count_label.text = f"{count} on this event"
+
+
+def clear_selection_state(*, refresh: bool = True) -> None:
+    session.clear_selection()
+    if refresh:
+        selection_action_tray.refresh()
+
+
+def update_selected_field_label() -> None:
+    if refs.selected_field_label is not None:
+        refs.selected_field_label.text = f"Selected: {state.selected_field}"
+
+
+def has_any_saved_assignments() -> bool:
+    return session.has_assignments()
+
+
+def handle_selection_change(e) -> None:
+    """Handle selection change events and update UI."""
+    if isinstance(e.args, dict):
+        try:
+            if int(e.args.get("end", 0)) <= int(e.args.get("start", 0)):
+                return
+        except (TypeError, ValueError):
+            pass
+    if not apply_selection_payload(state.selection, e.args):
+        return
+    selection_action_tray.refresh()
+
+
+def add_assignment(field: str | None = None, *, notify_missing: bool = True) -> Assignment | None:
+    try:
+        new_assignment = session.add_assignment(field)
+    except SelectionRequiredError as error:
+        if notify_missing:
+            ui.notify(str(error), color="warning")
+        return None
+    except UnknownLabelError as error:
+        ui.notify(str(error), color="negative")
+        return None
+    except StaleSelectionError as error:
+        ui.notify(str(error), color="warning")
+        return None
+    except ValueError as error:
+        ui.notify(f"Invalid assignment: {error}", color="negative")
+        return None
+
+    update_selected_field_label()
+    selection_action_tray.refresh()
+    refresh_views()
+    ui.notify(
+        f"Assigned '{new_assignment.text}' to {new_assignment.field}",
+        color="positive",
+    )
+    return new_assignment
+
+
+async def assign_selected_span(field: str, *, notify_missing: bool = True) -> None:
+    if add_assignment(field, notify_missing=notify_missing) is not None:
+        await ui.run_javascript(CLEAR_BROWSER_SELECTION_JS)
+
+
+def undo_last_assignment() -> None:
+    assignment = session.undo_last_assignment()
+    if assignment is None:
+        ui.notify("Nothing to undo on this event", color="warning")
+        return
+    refresh_views()
+    ui.notify(f"Removed {assignment.field} assignment", color="info")
+
+
+async def handle_workspace_shortcut(e) -> None:
+    if not isinstance(e.args, dict):
+        return
+
+    command = e.args.get("command")
+    if isinstance(command, str) and command.startswith("label:"):
+        index = int(command.removeprefix("label:")) - 1
+        if 0 <= index < len(state.schema_fields):
+            await assign_selected_span(state.schema_fields[index], notify_missing=False)
+        return
+    if command == "clear-selection":
+        clear_selection_state()
+        await ui.run_javascript(CLEAR_BROWSER_SELECTION_JS)
+    elif command == "undo":
+        undo_last_assignment()
+    elif command == "save":
+        save_current()
+    elif command == "save-next":
+        # Firefox can restore focused-control DOM after keydown. Navigate on the
+        # next event-loop turn so the new event renders as one coherent update.
+        ui.timer(0.01, save_and_move_next, once=True)
+    elif command == "show-shortcuts":
+        await ui.run_javascript("document.querySelector('.shortcut-dialog-native')?.showModal()")
+
+
+def remove_assignment(index: int) -> None:
+    try:
+        session.remove_assignment(index)
+        refresh_views()
+    except IndexError as e:
+        logger.warning("Tried to remove assignment with invalid index %s: %s", index, e)
+
+
+def save_current() -> None:
+    session.save_current()
+    update_nav_state()
+    ui.notify("Draft kept for this session", color="positive")
+
+
+def save_and_move_next() -> None:
+    """Persist the current draft and advance without a confirmation round trip."""
+    session.save_current()
+    if state.current_index >= len(state.events) - 1:
+        update_nav_state()
+        ui.notify("Draft kept for this session", color="positive")
+        return
+    navigate(1)
+    ui.notify("Draft saved; moved to the next event", color="positive")
+
+
+def export_annotations() -> None:
+    """Include the active draft and download the full labeled dataset as JSONL."""
+    session.save_current()
+    update_nav_state()
+    payload = annotations_to_jsonl(
+        state.events,
+        state.saved_assignments,
+        schema_name=state.selected_schema,
+    )
+    ui.download(
+        payload, filename="spanselector-annotations.jsonl", media_type="application/x-ndjson"
+    )
+    ui.notify("Annotation export downloaded", color="positive")
+
+
+def discard_current() -> None:
+    session.discard_current()
+    refresh_views()
+
+
+def load_event(index: int, *, refresh: bool = True) -> None:
+    session.load_event(index)
+    if refresh:
+        event_workspace.refresh()
+        assignment_section.refresh()
+        update_counts()
+        event_navigation_controls.refresh()
+    else:
+        if refs.text_box is not None:
+            refs.text_box.value = state.current_event().text
+        update_counts()
+        update_nav_state()
+
+
+def navigate(delta: int) -> None:
+    new_index = state.current_index + delta
+    if new_index < 0 or new_index >= len(state.events):
+        ui.notify("No more events", color="warning")
+        return
+    load_event(new_index)
+
+
+def request_navigation(delta: int) -> None:
+    if not state.dirty:
+        navigate(delta)
+        return
+    state.pending_nav_delta = delta
+    if refs.confirm_dialog is not None:
+        refs.confirm_dialog.open()
+
+
+def save_and_navigate() -> None:
+    if refs.confirm_dialog is not None:
+        refs.confirm_dialog.close()
+    save_current()
+    navigate(state.pending_nav_delta)
+
+
+def discard_and_navigate() -> None:
+    if refs.confirm_dialog is not None:
+        refs.confirm_dialog.close()
+    navigate(state.pending_nav_delta)
+
+
+def apply_schema_change(new_schema: str, *, discard_existing: bool) -> None:
+    session.apply_schema_change(new_schema, discard_existing=discard_existing)
+    update_selected_field_label()
+    selection_action_tray.refresh()
+
+
+@ui.refreshable
+def annotated_preview() -> None:
+    ui.html(
+        render_annotated_text(
+            state.current_event().text,
+            state.assignment_manager.get_all(),
+            get_field_colors(),
+        )
+    ).classes("preview-panel w-full")
+
+
+@ui.refreshable
+def assignment_rows() -> None:
+    colors = get_field_colors()
+    assignments = state.assignment_manager.get_all()
+    if not assignments:
+        ui.label("No spans assigned yet").classes("empty-state")
+        return
+    for i, a in enumerate(assignments):
+        with ui.row().classes("assignment-row items-center gap-2 w-full"):
+            color = colors.get(a.field, "#fff3bf")
+            ui.badge(a.field, color=color, text_color="#222")
+            ui.label(f"{a.start}..{a.end}").classes("text-xs text-grey-6")
+            ui.label(a.text.replace("\n", "↵")).classes("assignment-text")
+            ui.space()
+            ui.button(icon="close", on_click=lambda _=None, idx=i: remove_assignment(idx)).props(
+                "flat round dense color=negative aria-label='Remove annotation'"
+            ).tooltip("Remove annotation")
+
+
+def refresh_views() -> None:
+    annotated_preview.refresh()
+    assignment_section.refresh()
+    update_counts()
+    update_nav_state()
+
+
+@ui.refreshable
+def selection_action_tray() -> None:
+    has_selection = state.selection.end > state.selection.start and bool(state.selection.text)
+    tray_class = "selection-tray is-pending" if has_selection else "selection-tray is-idle"
+    with ui.element("section").classes(tray_class).props("aria-live=polite"):
+        if not has_selection:
+            with ui.row().classes("items-center justify-between gap-3 w-full"):
+                with ui.row().classes("items-center gap-2"):
+                    ui.icon("format_quote", size="18px").classes("selection-icon")
+                    ui.label("Select text to reveal labels").classes("supporting-text")
+                ui.label("Drag or use Shift + Arrow").classes("selection-hint")
+            return
+
+        with ui.row().classes("selection-summary items-start justify-between gap-3 w-full"):
+            with ui.column().classes("gap-1 min-w-0"):
+                ui.label("Selected span").classes("section-label")
+                refs.selected_text_label = ui.label(state.selection.text).classes(
+                    "selection-value selection-text font-mono"
+                )
+            refs.selected_range_label = ui.label(
+                f"{state.selection.start}..{state.selection.end}"
+            ).classes("selection-value selection-range font-mono")
+
+        ui.label("Apply a label").classes("section-label")
+        with ui.element("div").classes("label-grid"):
+            colors = get_field_colors()
+            for index, field in enumerate(state.schema_fields, start=1):
+
+                async def apply_field(_event=None, *, target_field: str = field) -> None:
+                    await assign_selected_span(target_field)
+
+                shortcut = str(index) if index <= 9 else ""
+                button_text = f"{shortcut}  {field}" if shortcut else field
+                button = (
+                    ui.button(button_text, on_click=apply_field)
+                    .classes("label-option")
+                    .props("outline no-caps")
+                    .style(f"--label-color: {colors.get(field, '#7c5cfc')}")
+                )
+                if shortcut:
+                    button.props["aria-keyshortcuts"] = shortcut
+
+
+def build_header() -> None:
+    with ui.row().classes("hero items-start justify-between w-full"):
+        with ui.column().classes("gap-1"):
+            with ui.row().classes("items-center gap-2"):
+                ui.label("spanselector").classes("brand")
+                ui.badge("ALPHA").classes("release-badge")
+            ui.label("Turn unstructured text into reviewable training data.").classes("hero-copy")
+        ui.badge("LOCAL · SESSION ONLY", color="grey-9").classes("scope-badge")
+
+
+def build_sidebar() -> None:
+    ui.label("Annotation setup").classes("panel-title")
+    ui.label("Choose a schema, then label selections beside the source text.").classes(
+        "supporting-text"
+    )
+    ui.separator()
+    with ui.row().classes("items-center justify-between w-full"):
+        ui.label("Schema").classes("section-label")
+        refs.total_assignments_label = ui.label(f"{total_assignment_count()} total").classes(
+            "count-pill"
+        )
+
+    def on_schema_change(e) -> None:
+        new_schema = e.value
+        if new_schema == state.selected_schema:
+            return
+        if state.dirty or has_any_saved_assignments():
+            state.pending_schema = new_schema
+            if refs.schema_confirm_dialog is not None:
+                refs.schema_confirm_dialog.open()
+            schema_select.value = state.selected_schema
+            return
+        apply_schema_change(new_schema, discard_existing=False)
+        selection_action_tray.refresh()
+        refresh_views()
+
+    schema_select = ui.select(
+        list(SCHEMAS.keys()),
+        value=state.selected_schema,
+        on_change=on_schema_change,
+    ).classes("w-full")
+
+    build_schema_confirm_dialog(schema_select)
+
+    assignment_section()
+
+
+@ui.refreshable
+def assignment_section() -> None:
+    ui.separator()
+    with ui.row().classes("items-center justify-between w-full"):
+        ui.label("Assignments").classes("section-label")
+        refs.count_label = ui.label(
+            f"{len(state.assignment_manager.get_all())} on this event"
+        ).classes("supporting-text")
+    with ui.column().classes("w-full gap-2 mt-2 max-h-96 overflow-y-auto"):
+        assignment_rows()
+
+
+@ui.refreshable
+def event_workspace() -> None:
+    with ui.row().classes("items-center justify-between w-full"):
+        ui.label("Source text").classes("panel-title")
+        ui.label("Drag across text to select a span").classes("supporting-text")
+
+    refs.text_box = (
+        ui.textarea(value=state.current_event().text)
+        .props("outlined readonly rows=10")
+        .classes("w-full log-box")
+    )
+    refs.text_box.on(
+        "select",
+        handle_selection_change,
+        throttle=0.12,
+        leading_events=False,
+        trailing_events=True,
+        js_handler=CAPTURE_SELECTION_EVENT_JS,
+    )
+    refs.text_box.on(
+        "keyup",
+        handle_selection_change,
+        js_handler=CAPTURE_SELECTION_EVENT_JS,
+    )
+
+    selection_action_tray()
+
+    ui.separator()
+    ui.label("Annotated preview").classes("panel-title")
+    annotated_preview()
+
+
+def build_main_panel() -> None:
+    with ui.element("main").classes("workspace-grid w-full"):
+        with ui.column().classes("content-panel min-w-0"):
+            event_workspace()
+
+        with ui.element("aside").classes("setup-panel"):
+            build_sidebar()
+
+
+@ui.refreshable
+def shortcut_bar() -> None:
+    with ui.row().classes("shortcut-bar items-center justify-between gap-3 w-full"):
+        with ui.row().classes("shortcut-items items-center gap-4"):
+            ui.label("Shortcuts").classes("shortcut-title")
+            for keys, description in SHORTCUT_BAR_ITEMS:
+                with ui.row().classes("shortcut-item items-center gap-1"):
+                    ui.label(keys).classes("keycap")
+                    ui.label(description).classes("shortcut-description")
+        with ui.row().classes("items-center gap-2"):
+            ui.badge("On").classes("shortcut-status")
+            ui.html(
+                """
+                <button type="button" class="shortcut-open-button"
+                    aria-keyshortcuts="Control+/"
+                    onclick="document.querySelector('.shortcut-dialog-native').showModal()">
+                    <span class="material-icons" aria-hidden="true">keyboard</span>
+                    All shortcuts
+                </button>
+                """,
+                sanitize=False,
+            )
+
+
+@ui.refreshable
+def event_navigation_controls() -> None:
+    with ui.row().classes("items-center justify-between gap-3 w-full"):
+        with ui.column().classes("gap-0"):
+            refs.event_index_label = ui.label("").classes("panel-title")
+            with ui.row().classes("items-center gap-2"):
+                refs.event_id_label = ui.label("").classes("supporting-text font-mono")
+                refs.status_label = ui.label("").classes("status-text")
+        with ui.row().classes("navigation-actions items-center gap-2"):
+            refs.previous_button = ui.button(
+                "Previous", icon="arrow_back", on_click=lambda: request_navigation(-1)
+            ).props("outline no-caps")
+            refs.next_button = ui.button(
+                "Next", icon="arrow_forward", on_click=lambda: request_navigation(1)
+            ).props("outline no-caps icon-right")
+            ui.button("Save draft", icon="bookmark", on_click=save_current).props(
+                "flat no-caps"
+            ).tooltip("Keep this event's annotations in memory")
+            ui.button(
+                "Export JSONL",
+                icon="download",
+                on_click=export_annotations,
+                color="primary",
+            ).classes("primary-action").props("no-caps unelevated")
+    refs.progress_bar = ui.linear_progress(
+        value=(state.current_index + 1) / len(state.events),
+        color="primary",
+        size="4px",
+        show_value=False,
+    ).classes("event-progress")
+    update_nav_state()
+
+
+def build_navigation() -> None:
+    with ui.element("section").classes("navigation-panel w-full"):
+        event_navigation_controls()
+        ui.separator().classes("shortcut-separator")
+        shortcut_bar()
+
+
+def build_shortcuts_dialog() -> None:
+    ui.html(render_shortcut_dialog(SHORTCUT_GROUPS), sanitize=False)
+
+
+def build_confirm_dialog() -> None:
+    refs.confirm_dialog = ui.dialog()
+    with refs.confirm_dialog:
+        with ui.card().classes("w-96"):
+            ui.label("Unsaved changes").classes("text-subtitle2 font-semibold")
+            ui.label("Save changes before moving to another event?")
+            with ui.row().classes("justify-end gap-2"):
+                ui.button("Cancel", on_click=refs.confirm_dialog.close)
+                ui.button("Discard", on_click=discard_and_navigate).props("flat color=warning")
+                ui.button("Save", on_click=save_and_navigate, color="primary")
+
+
+def build_schema_confirm_dialog(schema_select) -> None:
+    refs.schema_confirm_dialog = ui.dialog()
+    with refs.schema_confirm_dialog:
+        with ui.card().classes("w-96"):
+            ui.label("Discard existing annotations?").classes("text-subtitle2 font-semibold")
+            ui.label("Changing the schema will discard all saved annotations. Continue?")
+            with ui.row().classes("justify-end gap-2"):
+
+                def cancel_change() -> None:
+                    if refs.schema_confirm_dialog is not None:
+                        refs.schema_confirm_dialog.close()
+                    state.pending_schema = None
+
+                ui.button("Cancel", on_click=cancel_change)
+
+                def discard_and_change() -> None:
+                    if refs.schema_confirm_dialog is not None:
+                        refs.schema_confirm_dialog.close()
+                    if state.pending_schema is None:
+                        return
+                    apply_schema_change(state.pending_schema, discard_existing=True)
+                    schema_select.value = state.selected_schema
+                    selection_action_tray.refresh()
+                    refresh_views()
+                    state.pending_schema = None
+
+                ui.button("Discard & Switch", on_click=discard_and_change).props(
+                    "flat color=warning"
+                )
+
+
+def create_ui() -> None:
+    configure_theme()
+    refs.app_shell = (
+        ui.column()
+        .classes("app-shell")
+        .props("tabindex=0")
+        .on(
+            "keydown",
+            handle_workspace_shortcut,
+            js_handler=WORKSPACE_SHORTCUT_EVENT_JS,
+        )
+    )
+    with refs.app_shell:
+        build_header()
+        build_main_panel()
+        build_navigation()
+        build_confirm_dialog()
+        build_shortcuts_dialog()
+    load_event(state.current_index, refresh=False)
+
+

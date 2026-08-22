@@ -78,4 +78,4 @@ ignore_missing_imports = true
 where = ["src"]
 
 [tool.setuptools.package-data]
-spanselector = ["data/*.csv", "schemas/*.yaml"]
+spanselector = ["assets/*.css", "data/*.csv", "schemas/*.yaml"]
