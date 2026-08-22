@@ -260,6 +260,43 @@ def apply_schema_change(new_schema: str, *, discard_existing: bool) -> None:
     selection_action_tray.refresh()
 
 
+def close_schema_preview() -> None:
+    if refs.schema_preview_dialog is not None:
+        refs.schema_preview_dialog.close()
+
+
+def open_schema_preview() -> None:
+    schema_preview_content.refresh()
+    if refs.schema_preview_dialog is not None:
+        refs.schema_preview_dialog.open()
+
+
+@ui.refreshable
+def schema_preview_content() -> None:
+    schema = SCHEMAS[state.selected_schema]
+    with ui.row().classes("items-center justify-between gap-3 w-full"):
+        with ui.column().classes("gap-0 min-w-0"):
+            ui.label(state.selected_schema).classes("schema-preview-name")
+            ui.label(f"{len(schema.fields)} labels in selection order").classes("supporting-text")
+        ui.badge(f"{len(schema.fields)} labels").classes("count-pill")
+
+    with ui.element("div").classes("schema-preview-grid"):
+        for index, field in enumerate(schema.fields, start=1):
+            color = schema.colors[field]
+            with ui.element("div").classes("schema-preview-item"):
+                ui.element("span").classes("schema-color-swatch").style(
+                    f"--schema-color: {color}"
+                ).props("aria-hidden=true")
+                with ui.column().classes("gap-0 min-w-0"):
+                    ui.label(field).classes("schema-preview-field")
+                    ui.label(color.upper()).classes("schema-preview-color font-mono")
+                ui.space()
+                if index <= 9:
+                    ui.label(str(index)).classes("keycap").props(
+                        f"aria-label='Keyboard shortcut {index}'"
+                    )
+
+
 @ui.refreshable
 def annotated_preview() -> None:
     ui.html(
@@ -381,6 +418,15 @@ def build_sidebar() -> None:
         value=state.selected_schema,
         on_change=on_schema_change,
     ).classes("w-full")
+
+    with ui.row().classes("justify-end w-full"):
+        ui.button(
+            "Preview schema",
+            icon="visibility",
+            on_click=open_schema_preview,
+        ).classes("schema-preview-trigger").props(
+            "flat dense no-caps aria-label='Preview selected schema'"
+        )
 
     build_schema_confirm_dialog(schema_select)
 
@@ -551,6 +597,25 @@ def build_schema_confirm_dialog(schema_select) -> None:
                 )
 
 
+def build_schema_preview_dialog() -> None:
+    refs.schema_preview_dialog = ui.dialog()
+    with refs.schema_preview_dialog:
+        with ui.card().classes("schema-preview-dialog"):
+            with ui.row().classes("items-start justify-between gap-4 w-full"):
+                with ui.column().classes("gap-1"):
+                    ui.label("Schema preview").classes("dialog-title")
+                    ui.label("Labels available for the active annotation schema.").classes(
+                        "supporting-text"
+                    )
+                ui.button(icon="close", on_click=close_schema_preview).props(
+                    "flat round dense aria-label='Close schema preview'"
+                )
+            ui.separator()
+            schema_preview_content()
+            with ui.row().classes("justify-end w-full"):
+                ui.button("Close", on_click=close_schema_preview).props("outline no-caps")
+
+
 def create_ui() -> None:
     configure_theme()
     refs.app_shell = (
@@ -568,5 +633,6 @@ def create_ui() -> None:
         build_main_panel()
         build_navigation()
         build_confirm_dialog()
+        build_schema_preview_dialog()
         build_shortcuts_dialog()
     load_event(state.current_index, refresh=False)

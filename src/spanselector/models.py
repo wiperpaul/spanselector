@@ -157,6 +157,7 @@ class UIRefs(BaseModel):
     text_box: Any = None
     confirm_dialog: Any = None
     schema_confirm_dialog: Any = None
+    schema_preview_dialog: Any = None
     selected_text_label: Any = None
     selected_range_label: Any = None
     total_assignments_label: Any = None
