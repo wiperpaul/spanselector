@@ -2,7 +2,13 @@
 
 import pytest
 
-from spanselector.models import Assignment, AssignmentCollection, SchemaDefinition, Selection
+from spanselector.models import (
+    AnnotationMode,
+    Assignment,
+    AssignmentCollection,
+    SchemaDefinition,
+    Selection,
+)
 
 
 def test_selection_create():
@@ -48,6 +54,37 @@ def test_schema_definition_auto_colors():
 def test_schema_definition_rejects_duplicate_fields():
     with pytest.raises(ValueError, match="unique"):
         SchemaDefinition(fields=["Owner", "Owner"])
+
+
+def test_schema_definition_validates_required_fields():
+    schema = SchemaDefinition(
+        annotation_mode=AnnotationMode.STRICT,
+        fields=["Owner", "DueDate"],
+        required_fields=["Owner"],
+    )
+
+    assert schema.required_fields == ["Owner"]
+
+    with pytest.raises(ValueError, match="not present"):
+        SchemaDefinition(
+            annotation_mode=AnnotationMode.STRICT,
+            fields=["Owner"],
+            required_fields=["DueDate"],
+        )
+
+
+def test_schema_definition_defaults_to_best_effort_without_requirements():
+    schema = SchemaDefinition(fields=["Owner"])
+
+    assert schema.annotation_mode is AnnotationMode.BEST_EFFORT
+
+
+def test_schema_definition_keeps_annotation_modes_unambiguous():
+    with pytest.raises(ValueError, match="strict annotation mode"):
+        SchemaDefinition(annotation_mode=AnnotationMode.STRICT, fields=["Owner"])
+
+    with pytest.raises(ValueError, match="best_effort annotation mode"):
+        SchemaDefinition(fields=["Owner"], required_fields=["Owner"])
 
 
 def test_assignment_collection_rejects_overlaps_on_replace():

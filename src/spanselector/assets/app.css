@@ -76,6 +76,10 @@ body {
     padding: 18px 20px 14px;
     animation: enter 360ms 80ms ease-out both;
 }
+.navigation-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
 .panel-title {
     color: var(--text);
     font-size: 15px;
@@ -200,6 +204,19 @@ body {
 .schema-preview-trigger {
     color: #b9adff !important;
 }
+.schema-mode-badge {
+    border: 1px solid rgb(56 189 248 / 32%);
+    background: rgb(56 189 248 / 10%) !important;
+    color: #7dd3fc !important;
+    font-size: 9px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+.schema-mode-badge.is-strict {
+    border-color: rgb(167 139 250 / 38%);
+    background: rgb(124 92 252 / 12%) !important;
+    color: #c4b5fd !important;
+}
 .schema-preview-dialog {
     width: min(92vw, 620px);
     max-height: 86vh;
@@ -250,6 +267,53 @@ body {
 .schema-preview-color {
     color: var(--text-muted);
     font-size: 10px;
+}
+.required-badge, .conclusion-badge {
+    border: 1px solid var(--border-strong);
+    background: transparent !important;
+    color: #c4b5fd !important;
+    font-size: 9px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+.required-fields-list {
+    margin-top: 2px;
+}
+.required-field-row {
+    min-height: 36px;
+    padding: 5px 8px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #101014;
+}
+.required-field-dot {
+    flex: 0 0 auto;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--schema-color);
+}
+.required-field-name {
+    min-width: 0;
+    overflow: hidden;
+    color: #e7e7ec;
+    font-size: 12px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.conclusion-badge.is-labelled {
+    border-color: rgb(74 222 128 / 36%);
+    color: #86efac !important;
+}
+.conclusion-action {
+    min-height: 28px !important;
+    padding-inline: 8px !important;
+    color: var(--text-muted) !important;
+    font-size: 10px;
+}
+.conclusion-action.is-concluded {
+    color: #86efac !important;
 }
 .preview-panel {
     min-height: 112px;
@@ -316,6 +380,11 @@ body {
     border-radius: 18px;
     background: var(--surface-raised);
     box-shadow: none;
+}
+.outcome-dialog {
+    width: min(92vw, 480px);
+    padding: 24px;
+    gap: 16px;
 }
 .event-progress {
     margin-top: 14px;

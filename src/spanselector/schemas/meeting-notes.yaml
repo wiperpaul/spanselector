@@ -1,4 +1,5 @@
 name: Project Meeting Notes
+annotation_mode: best_effort
 fields:
   - MeetingDate
   - Attendees
