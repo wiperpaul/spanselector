@@ -6,11 +6,22 @@ strengthen the local span-annotation loop before expanding its product surface.
 ## Set up
 
 ```bash
-uv sync --extra dev
+uv sync --extra dev --extra e2e
+uv run playwright install chromium firefox
+uv run pre-commit install
 uv run spanselector
 ```
 
 ## Before opening a pull request
+
+Every commit runs the same lint, format, type, test, build, and browser checks as CI. To run the
+complete gate without creating a commit:
+
+```bash
+uv run pre-commit run --all-files
+```
+
+The individual commands are:
 
 ```bash
 uv run ruff format --check .

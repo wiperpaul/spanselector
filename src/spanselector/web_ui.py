@@ -570,5 +570,3 @@ def create_ui() -> None:
         build_confirm_dialog()
         build_shortcuts_dialog()
     load_event(state.current_index, refresh=False)
-
-

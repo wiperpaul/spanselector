@@ -74,6 +74,8 @@ def live_server() -> Iterator[str]:
             "HOST": "127.0.0.1",
             "PORT": str(port),
             "RELOAD": "false",
+            # NiceGUI otherwise opens the system browser for every test server.
+            "SHOW": "false",
         }
     )
     process = subprocess.Popen(
