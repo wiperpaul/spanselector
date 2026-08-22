@@ -1,0 +1,62 @@
+minimum_pre_commit_version: "4.0.0"
+default_install_hook_types: [pre-commit]
+
+# These local hooks intentionally mirror .github/workflows/ci.yml. They run
+# against the whole repository so documentation-only commits cannot bypass CI.
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-lint
+        name: CI / Ruff lint
+        entry: uv run --locked --extra dev ruff check .
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: ruff-format
+        name: CI / Ruff format
+        entry: uv run --locked --extra dev ruff format --check .
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: mypy
+        name: CI / mypy
+        entry: uv run --locked --extra dev mypy --no-incremental src/spanselector
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: pytest
+        name: CI / pytest
+        entry: uv run --locked --extra dev pytest
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: build
+        name: CI / package build
+        entry: uv build
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: e2e-chromium
+        name: CI / Playwright Chromium
+        entry: >-
+          uv run --locked --extra dev --extra e2e pytest tests/e2e --run-e2e
+          --browser chromium --no-cov --tracing retain-on-failure
+          --screenshot only-on-failure
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: e2e-firefox
+        name: CI / Playwright Firefox
+        entry: >-
+          uv run --locked --extra dev --extra e2e pytest tests/e2e --run-e2e
+          --browser firefox --no-cov --tracing retain-on-failure
+          --screenshot only-on-failure
+        language: system
+        pass_filenames: false
+        always_run: true

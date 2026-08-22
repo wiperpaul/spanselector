@@ -39,6 +39,7 @@ Issues = "https://github.com/wiperpaul/span-annotator/issues"
 
 [project.optional-dependencies]
 dev = [
+    "pre-commit>=4.0",
     "pytest>=7.4",
     "pytest-cov>=4.1",
     "ruff>=0.2.0",
@@ -78,4 +79,4 @@ ignore_missing_imports = true
 where = ["src"]
 
 [tool.setuptools.package-data]
-spanselector = ["data/*.csv", "schemas/*.yaml"]
+spanselector = ["assets/*.css", "data/*.csv", "schemas/*.yaml"]

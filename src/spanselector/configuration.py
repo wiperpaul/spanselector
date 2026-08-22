@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     host: str = Field(default="127.0.0.1", description="Application bind address")
     port: int = Field(default=8080, ge=1, le=65535, description="Application port")
     reload: bool = Field(default=False, description="Enable NiceGUI development reload")
+    show: bool = Field(default=True, description="Open the workbench in the default browser")
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     model_config = {
