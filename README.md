@@ -28,8 +28,9 @@ not infrastructure around accounts, queues, consensus, or model training.
 - CSV, TSV, JSONL, NDJSON, and plain-text input
 - Schema-driven labels with validated, deterministic colors
 - Read-only schema preview with label colors and number-key mappings
+- Best-effort and strict annotation policies with explicit event outcomes
 - Offset-based span annotations with overlap protection
-- Multiple-event navigation with unsaved-change prompts
+- Automatically retained in-session drafts and multiple-event navigation
 - UTF-8 JSONL export containing source text, metadata, schema, and annotations
 - Environment-based configuration through Pydantic Settings
 - A responsive NiceGUI interface with reduced-motion support
@@ -86,25 +87,42 @@ Place YAML files in `SCHEMA_DIR`:
 
 ```yaml
 name: Customer Support Ticket
+annotation_mode: strict
 fields:
   - CustomerName
   - Product
   - IssueSummary
   - Priority
+required_fields:
+  - CustomerName
+  - IssueSummary
 colors:
   Priority: "#f59e0b"
 ```
 
-Colors are optional. Missing colors are assigned deterministically. Field names must be non-empty
-and unique, and colors must be six-digit hex values.
+`annotation_mode` can be `best_effort` or `strict` and defaults to `best_effort`. Best-effort
+schemas cannot declare required fields; their unlabelled fields remain `not_reviewed`. Strict
+schemas must declare at least one required field, and every required field must also appear in
+`fields`. Colors are optional and assigned deterministically when missing. Field names must be
+non-empty and unique, and colors must be six-digit hex values.
+
+The bundled Customer Support schema demonstrates strict review; Project Meeting Notes demonstrates
+best-effort annotation.
 
 ## Label spans
 
 Drag across the source text to open the contextual label tray, then click a label to apply it. For
 schemas with up to nine labels, press `1`–`9` while the source text has focus to apply the matching
 visible label directly. `Escape` clears a pending selection and `Ctrl+Z` (or `Cmd+Z`) undoes the
-most recent assignment on the current event. `Ctrl+Enter` (or `Cmd+Enter`) saves the current draft
-and advances to the next event.
+most recent assignment on the current event. Draft changes are retained automatically in process
+memory.
+
+In best-effort mode, `Done & next` accepts the useful spans collected so far without interpreting
+unlabelled fields as negative evidence. In strict mode, each required field needs an explicit
+conclusion: either assign at least one matching span or `Confirm absent`. `Complete & next`
+validates those conclusions. `Ctrl+Enter` (or `Cmd+Enter`) performs the mode's primary action.
+`Skip for now` defers the draft until the remaining events have been reviewed. `Unable to label`
+records a terminal outcome and reason for unusable or inconclusive source text.
 
 The compact helper at the bottom of the page opens a complete shortcut reference. Workspace
 shortcuts can be disabled there; label number keys are focus-scoped and shortcuts are ignored in
@@ -113,11 +131,13 @@ as `Ctrl+Left/Right` and `Ctrl+Shift+Left/Right` continue to move or extend the 
 
 ## Export format
 
-`Export JSONL` includes every input event, including events without annotations. Offsets use Python
-slice semantics: `start` is inclusive and `end` is exclusive.
+`Export JSONL` includes every input event, including drafts, deferred events, and unlabelable
+events. Each record includes the annotation mode, outcome, and a three-valued conclusion for every
+schema field: `labelled`, `confirmed_absent`, or `not_reviewed`. Offsets use Python slice semantics:
+`start` is inclusive and `end` is exclusive.
 
 ```json
-{"id":"ticket-17","text":"Alex cannot sign in","metadata":{"source":"email"},"schema":"Customer Support Ticket","annotations":[{"start":0,"end":4,"text":"Alex","field":"CustomerName"}]}
+{"id":"ticket-17","text":"Alex cannot sign in","metadata":{"source":"email"},"schema":"Customer Support Ticket","annotation_mode":"strict","status":"completed","deferred":false,"field_conclusions":{"CustomerName":"labelled","Product":"not_reviewed","IssueSummary":"confirmed_absent","Priority":"not_reviewed"},"annotations":[{"start":0,"end":4,"text":"Alex","field":"CustomerName"}]}
 ```
 
 Including the selected text alongside offsets makes downstream integrity checks straightforward.

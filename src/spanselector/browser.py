@@ -26,10 +26,8 @@ WORKSPACE_SHORTCUT_EVENT_JS = """
         command = 'clear-selection';
     } else if (primary && !event.altKey && event.code === 'KeyZ') {
         command = 'undo';
-    } else if (primary && !event.altKey && event.code === 'KeyS') {
-        command = 'save';
     } else if (primary && !event.altKey && event.code === 'Enter') {
-        command = 'save-next';
+        command = 'complete-next';
     } else if (primary && !event.altKey && event.code === 'Slash') {
         command = 'show-shortcuts';
     }
@@ -61,10 +59,9 @@ SHORTCUTS: dict[str, list[Shortcut]] = {
         ("Ctrl/⌘ Z", "Undo", "Undo the most recent assignment"),
     ],
     "Navigation": [
-        ("Ctrl/⌘ Enter", "Save + next", "Save the draft and move to the next event"),
+        ("Ctrl/⌘ Enter", "Done", "Finish the event and move to the next draft"),
     ],
     "Workspace": [
-        ("Ctrl/⌘ S", None, "Save the current draft"),
         ("Ctrl/⌘ /", None, "Open this shortcut reference"),
     ],
 }

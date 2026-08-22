@@ -14,12 +14,13 @@ from .browser import (
 from .configuration import settings
 from .data_importer import load_events
 from .exporter import annotations_to_jsonl
-from .models import Assignment, UIRefs
+from .models import AnnotationMode, Assignment, EventStatus, UIRefs, UnlabelableReason
 from .presentation import render_annotated_text, render_shortcut_dialog
 from .schema_loader import load_schemas_from_dir
 from .selection import CAPTURE_SELECTION_EVENT_JS, apply_selection_payload
 from .session import (
     AnnotationSession,
+    IncompleteEventError,
     SelectionRequiredError,
     StaleSelectionError,
     UnknownLabelError,
@@ -38,6 +39,14 @@ session = AnnotationSession.create(
 state = session.state
 refs = UIRefs()
 
+UNLABELABLE_REASON_OPTIONS = {
+    UnlabelableReason.INSUFFICIENT_CONTEXT.value: "Insufficient context",
+    UnlabelableReason.CORRUPTED_TEXT.value: "Corrupted or malformed text",
+    UnlabelableReason.WRONG_LANGUAGE.value: "Wrong language",
+    UnlabelableReason.AMBIGUOUS.value: "Ambiguous",
+    UnlabelableReason.OTHER.value: "Other",
+}
+
 
 def get_field_colors() -> dict[str, str]:
     """Get color palette for the currently selected schema."""
@@ -50,13 +59,30 @@ def update_nav_state() -> None:
     if refs.event_id_label is not None:
         refs.event_id_label.text = state.current_event().id
     if refs.status_label is not None:
-        refs.status_label.text = "Unsaved changes" if state.dirty else "Draft kept in session"
+        review = session.current_review
+        if review.status is EventStatus.COMPLETED:
+            refs.status_label.text = "Completed"
+        elif review.status is EventStatus.UNLABELABLE:
+            reason = review.unlabelable_reason
+            refs.status_label.text = (
+                f"Unable to label · {UNLABELABLE_REASON_OPTIONS[reason.value]}"
+                if reason is not None
+                else "Unable to label"
+            )
+        elif review.deferred:
+            refs.status_label.text = "Skipped for now"
+        else:
+            refs.status_label.text = "Draft kept automatically"
+    counts = session.review_counts()
     if refs.progress_bar is not None:
-        refs.progress_bar.value = (state.current_index + 1) / len(state.events)
+        refs.progress_bar.value = (counts["completed"] + counts["unlabelable"]) / len(state.events)
+    if refs.progress_summary_label is not None:
+        refs.progress_summary_label.text = (
+            f"{counts['completed']} completed · {counts['skipped']} skipped · "
+            f"{counts['unlabelable']} unable · {counts['remaining']} remaining"
+        )
     if refs.previous_button is not None:
         refs.previous_button.set_enabled(state.current_index > 0)
-    if refs.next_button is not None:
-        refs.next_button.set_enabled(state.current_index < len(state.events) - 1)
 
 
 def total_assignment_count() -> int:
@@ -80,10 +106,6 @@ def clear_selection_state(*, refresh: bool = True) -> None:
 def update_selected_field_label() -> None:
     if refs.selected_field_label is not None:
         refs.selected_field_label.text = f"Selected: {state.selected_field}"
-
-
-def has_any_saved_assignments() -> bool:
-    return session.has_assignments()
 
 
 def handle_selection_change(e) -> None:
@@ -155,12 +177,10 @@ async def handle_workspace_shortcut(e) -> None:
         await ui.run_javascript(CLEAR_BROWSER_SELECTION_JS)
     elif command == "undo":
         undo_last_assignment()
-    elif command == "save":
-        save_current()
-    elif command == "save-next":
+    elif command == "complete-next":
         # Firefox can restore focused-control DOM after keydown. Navigate on the
         # next event-loop turn so the new event renders as one coherent update.
-        ui.timer(0.01, save_and_move_next, once=True)
+        ui.timer(0.01, complete_and_move_next, once=True)
     elif command == "show-shortcuts":
         await ui.run_javascript("document.querySelector('.shortcut-dialog-native')?.showModal()")
 
@@ -173,48 +193,94 @@ def remove_assignment(index: int) -> None:
         logger.warning("Tried to remove assignment with invalid index %s: %s", index, e)
 
 
-def save_current() -> None:
-    session.save_current()
-    update_nav_state()
-    ui.notify("Draft kept for this session", color="positive")
-
-
-def save_and_move_next() -> None:
-    """Persist the current draft and advance without a confirmation round trip."""
-    session.save_current()
-    if state.current_index >= len(state.events) - 1:
-        update_nav_state()
-        ui.notify("Draft kept for this session", color="positive")
+def advance_to_next_pending() -> None:
+    next_index = session.next_pending_index()
+    if next_index is None:
+        refresh_views()
+        counts = session.review_counts()
+        if counts["skipped"] or counts["remaining"]:
+            ui.notify("No other events to review; this draft remains unresolved", color="info")
+        else:
+            ui.notify("All events have a conclusion", color="positive")
         return
-    navigate(1)
-    ui.notify("Draft saved; moved to the next event", color="positive")
+    load_event(next_index, resume_deferred=True)
+
+
+def complete_and_move_next() -> None:
+    try:
+        session.complete_current()
+    except IncompleteEventError as error:
+        required_fields_section.refresh()
+        update_nav_state()
+        ui.notify(str(error), color="warning")
+        return
+    advance_to_next_pending()
+
+
+def skip_current() -> None:
+    session.skip_current()
+    advance_to_next_pending()
+
+
+def open_unlabelable_dialog() -> None:
+    if refs.unlabelable_reason_select is not None:
+        refs.unlabelable_reason_select.value = None
+    if refs.unlabelable_note_input is not None:
+        refs.unlabelable_note_input.value = ""
+    if refs.unlabelable_dialog is not None:
+        refs.unlabelable_dialog.open()
+
+
+def confirm_unlabelable() -> None:
+    reason = (
+        refs.unlabelable_reason_select.value if refs.unlabelable_reason_select is not None else None
+    )
+    note = refs.unlabelable_note_input.value if refs.unlabelable_note_input is not None else ""
+    if not reason:
+        ui.notify("Choose why this event cannot be labeled", color="warning")
+        return
+    try:
+        session.mark_current_unlabelable(reason, note=note)
+    except ValueError as error:
+        ui.notify(str(error), color="warning")
+        return
+    if refs.unlabelable_dialog is not None:
+        refs.unlabelable_dialog.close()
+    advance_to_next_pending()
 
 
 def export_annotations() -> None:
     """Include the active draft and download the full labeled dataset as JSONL."""
-    session.save_current()
-    update_nav_state()
     payload = annotations_to_jsonl(
         state.events,
         state.saved_assignments,
         schema_name=state.selected_schema,
+        annotation_mode=session.annotation_mode,
+        schema_fields=state.schema_fields,
+        reviews_by_event=state.event_reviews,
     )
     ui.download(
         payload, filename="spanselector-annotations.jsonl", media_type="application/x-ndjson"
     )
-    ui.notify("Annotation export downloaded", color="positive")
+    counts = session.review_counts()
+    unresolved = counts["skipped"] + counts["remaining"]
+    if unresolved:
+        ui.notify(
+            f"Export downloaded with {unresolved} unresolved event(s)",
+            color="warning",
+        )
+    else:
+        ui.notify("Annotation export downloaded", color="positive")
 
 
-def discard_current() -> None:
-    session.discard_current()
-    refresh_views()
-
-
-def load_event(index: int, *, refresh: bool = True) -> None:
+def load_event(index: int, *, refresh: bool = True, resume_deferred: bool = False) -> None:
     session.load_event(index)
+    if resume_deferred:
+        session.resume_current()
     if refresh:
         event_workspace.refresh()
         assignment_section.refresh()
+        required_fields_section.refresh()
         update_counts()
         event_navigation_controls.refresh()
     else:
@@ -232,32 +298,13 @@ def navigate(delta: int) -> None:
     load_event(new_index)
 
 
-def request_navigation(delta: int) -> None:
-    if not state.dirty:
-        navigate(delta)
-        return
-    state.pending_nav_delta = delta
-    if refs.confirm_dialog is not None:
-        refs.confirm_dialog.open()
-
-
-def save_and_navigate() -> None:
-    if refs.confirm_dialog is not None:
-        refs.confirm_dialog.close()
-    save_current()
-    navigate(state.pending_nav_delta)
-
-
-def discard_and_navigate() -> None:
-    if refs.confirm_dialog is not None:
-        refs.confirm_dialog.close()
-    navigate(state.pending_nav_delta)
-
-
 def apply_schema_change(new_schema: str, *, discard_existing: bool) -> None:
     session.apply_schema_change(new_schema, discard_existing=discard_existing)
     update_selected_field_label()
     selection_action_tray.refresh()
+    required_fields_section.refresh()
+    schema_policy_summary.refresh()
+    event_navigation_controls.refresh()
 
 
 def close_schema_preview() -> None:
@@ -274,11 +321,20 @@ def open_schema_preview() -> None:
 @ui.refreshable
 def schema_preview_content() -> None:
     schema = SCHEMAS[state.selected_schema]
+    mode_label = (
+        "Strict review" if schema.annotation_mode is AnnotationMode.STRICT else "Best effort"
+    )
     with ui.row().classes("items-center justify-between gap-3 w-full"):
         with ui.column().classes("gap-0 min-w-0"):
             ui.label(state.selected_schema).classes("schema-preview-name")
-            ui.label(f"{len(schema.fields)} labels in selection order").classes("supporting-text")
-        ui.badge(f"{len(schema.fields)} labels").classes("count-pill")
+            ui.label(f"{len(schema.fields)} labels in selection order · {mode_label}").classes(
+                "supporting-text"
+            )
+        ui.badge(mode_label).classes(
+            "schema-mode-badge is-strict"
+            if schema.annotation_mode is AnnotationMode.STRICT
+            else "schema-mode-badge"
+        )
 
     with ui.element("div").classes("schema-preview-grid"):
         for index, field in enumerate(schema.fields, start=1):
@@ -291,6 +347,8 @@ def schema_preview_content() -> None:
                     ui.label(field).classes("schema-preview-field")
                     ui.label(color.upper()).classes("schema-preview-color font-mono")
                 ui.space()
+                if field in schema.required_fields:
+                    ui.badge("Required").classes("required-badge")
                 if index <= 9:
                     ui.label(str(index)).classes("keycap").props(
                         f"aria-label='Keyboard shortcut {index}'"
@@ -330,8 +388,80 @@ def assignment_rows() -> None:
 def refresh_views() -> None:
     annotated_preview.refresh()
     assignment_section.refresh()
+    required_fields_section.refresh()
     update_counts()
     update_nav_state()
+
+
+def set_field_not_present(field: str, *, not_present: bool) -> None:
+    try:
+        session.set_field_not_present(field, not_present=not_present)
+    except (UnknownLabelError, ValueError) as error:
+        ui.notify(str(error), color="warning")
+        return
+    required_fields_section.refresh()
+    update_nav_state()
+
+
+@ui.refreshable
+def required_fields_section() -> None:
+    required = session.required_fields
+    if not required:
+        return
+
+    labelled = session.labelled_fields()
+    not_present = session.current_review.not_present_fields
+    concluded = len(set(required) & (labelled | not_present))
+
+    ui.separator()
+    with ui.row().classes("items-center justify-between w-full"):
+        ui.label("Required conclusions").classes("section-label")
+        ui.label(f"{concluded} of {len(required)}").classes("supporting-text")
+
+    with ui.column().classes("required-fields-list w-full gap-2"):
+        for field in required:
+            with ui.row().classes("required-field-row items-center gap-2 w-full"):
+                ui.element("span").classes("required-field-dot").style(
+                    f"--schema-color: {get_field_colors()[field]}"
+                ).props("aria-hidden=true")
+                ui.label(field).classes("required-field-name")
+                ui.space()
+                if field in labelled:
+                    ui.badge("Labelled").classes("conclusion-badge is-labelled")
+                elif field in not_present:
+                    ui.button(
+                        "Confirmed absent",
+                        icon="check",
+                        on_click=lambda _=None, target=field: set_field_not_present(
+                            target, not_present=False
+                        ),
+                    ).classes("conclusion-action is-concluded").props(
+                        f"flat dense no-caps aria-label='Reset {field} conclusion'"
+                    )
+                else:
+                    ui.button(
+                        "Confirm absent",
+                        on_click=lambda _=None, target=field: set_field_not_present(
+                            target, not_present=True
+                        ),
+                    ).classes("conclusion-action").props(
+                        f"flat dense no-caps aria-label='Confirm {field} absent'"
+                    )
+
+
+@ui.refreshable
+def schema_policy_summary() -> None:
+    strict = session.annotation_mode is AnnotationMode.STRICT
+    ui.badge("Strict" if strict else "Best effort").classes(
+        "schema-mode-badge is-strict" if strict else "schema-mode-badge"
+    )
+    ui.button(
+        "Preview schema",
+        icon="visibility",
+        on_click=open_schema_preview,
+    ).classes("schema-preview-trigger").props(
+        "flat dense no-caps aria-label='Preview selected schema'"
+    )
 
 
 @ui.refreshable
@@ -403,7 +533,7 @@ def build_sidebar() -> None:
         new_schema = e.value
         if new_schema == state.selected_schema:
             return
-        if state.dirty or has_any_saved_assignments():
+        if session.has_progress():
             state.pending_schema = new_schema
             if refs.schema_confirm_dialog is not None:
                 refs.schema_confirm_dialog.open()
@@ -419,16 +549,12 @@ def build_sidebar() -> None:
         on_change=on_schema_change,
     ).classes("w-full")
 
-    with ui.row().classes("justify-end w-full"):
-        ui.button(
-            "Preview schema",
-            icon="visibility",
-            on_click=open_schema_preview,
-        ).classes("schema-preview-trigger").props(
-            "flat dense no-caps aria-label='Preview selected schema'"
-        )
+    with ui.row().classes("items-center justify-between w-full"):
+        schema_policy_summary()
 
     build_schema_confirm_dialog(schema_select)
+
+    required_fields_section()
 
     assignment_section()
 
@@ -512,30 +638,41 @@ def shortcut_bar() -> None:
 
 @ui.refreshable
 def event_navigation_controls() -> None:
+    finish_label = (
+        "Complete & next" if session.annotation_mode is AnnotationMode.STRICT else "Done & next"
+    )
     with ui.row().classes("items-center justify-between gap-3 w-full"):
         with ui.column().classes("gap-0"):
             refs.event_index_label = ui.label("").classes("panel-title")
             with ui.row().classes("items-center gap-2"):
                 refs.event_id_label = ui.label("").classes("supporting-text font-mono")
                 refs.status_label = ui.label("").classes("status-text")
+            refs.progress_summary_label = ui.label("").classes("supporting-text")
         with ui.row().classes("navigation-actions items-center gap-2"):
             refs.previous_button = ui.button(
-                "Previous", icon="arrow_back", on_click=lambda: request_navigation(-1)
+                "Previous", icon="arrow_back", on_click=lambda: navigate(-1)
             ).props("outline no-caps")
-            refs.next_button = ui.button(
-                "Next", icon="arrow_forward", on_click=lambda: request_navigation(1)
-            ).props("outline no-caps icon-right")
-            ui.button("Save draft", icon="bookmark", on_click=save_current).props(
+            ui.button("Skip for now", icon="skip_next", on_click=skip_current).props(
                 "flat no-caps"
-            ).tooltip("Keep this event's annotations in memory")
+            ).tooltip("Keep this draft and return to it after the other events")
+            ui.button(
+                "Unable to label",
+                icon="report_problem",
+                on_click=open_unlabelable_dialog,
+            ).props("flat no-caps color=warning")
+            ui.button(
+                finish_label,
+                icon="check",
+                on_click=complete_and_move_next,
+                color="primary",
+            ).classes("primary-action").props("no-caps unelevated")
             ui.button(
                 "Export JSONL",
                 icon="download",
                 on_click=export_annotations,
-                color="primary",
-            ).classes("primary-action").props("no-caps unelevated")
+            ).props("outline no-caps")
     refs.progress_bar = ui.linear_progress(
-        value=(state.current_index + 1) / len(state.events),
+        value=0,
         color="primary",
         size="4px",
         show_value=False,
@@ -554,24 +691,14 @@ def build_shortcuts_dialog() -> None:
     ui.html(render_shortcut_dialog(SHORTCUT_GROUPS), sanitize=False)
 
 
-def build_confirm_dialog() -> None:
-    refs.confirm_dialog = ui.dialog()
-    with refs.confirm_dialog:
-        with ui.card().classes("w-96"):
-            ui.label("Unsaved changes").classes("text-subtitle2 font-semibold")
-            ui.label("Save changes before moving to another event?")
-            with ui.row().classes("justify-end gap-2"):
-                ui.button("Cancel", on_click=refs.confirm_dialog.close)
-                ui.button("Discard", on_click=discard_and_navigate).props("flat color=warning")
-                ui.button("Save", on_click=save_and_navigate, color="primary")
-
-
 def build_schema_confirm_dialog(schema_select) -> None:
     refs.schema_confirm_dialog = ui.dialog()
     with refs.schema_confirm_dialog:
         with ui.card().classes("w-96"):
-            ui.label("Discard existing annotations?").classes("text-subtitle2 font-semibold")
-            ui.label("Changing the schema will discard all saved annotations. Continue?")
+            ui.label("Discard existing session progress?").classes("text-subtitle2 font-semibold")
+            ui.label(
+                "Changing the schema will discard annotations and event conclusions. Continue?"
+            )
             with ui.row().classes("justify-end gap-2"):
 
                 def cancel_change() -> None:
@@ -595,6 +722,32 @@ def build_schema_confirm_dialog(schema_select) -> None:
                 ui.button("Discard & Switch", on_click=discard_and_change).props(
                     "flat color=warning"
                 )
+
+
+def build_unlabelable_dialog() -> None:
+    refs.unlabelable_dialog = ui.dialog()
+    with refs.unlabelable_dialog:
+        with ui.card().classes("outcome-dialog"):
+            ui.label("Unable to label this event").classes("dialog-title")
+            ui.label(
+                "Record why this event cannot be concluded. Partial annotations are retained."
+            ).classes("supporting-text")
+            refs.unlabelable_reason_select = ui.select(
+                UNLABELABLE_REASON_OPTIONS,
+                label="Reason",
+            ).classes("w-full")
+            refs.unlabelable_note_input = (
+                ui.textarea(label="Note (required for Other)")
+                .props("outlined autogrow")
+                .classes("w-full")
+            )
+            with ui.row().classes("justify-end gap-2 w-full"):
+                ui.button("Cancel", on_click=refs.unlabelable_dialog.close).props("flat no-caps")
+                ui.button(
+                    "Mark unable & next",
+                    icon="report_problem",
+                    on_click=confirm_unlabelable,
+                ).props("unelevated no-caps color=warning")
 
 
 def build_schema_preview_dialog() -> None:
@@ -632,7 +785,7 @@ def create_ui() -> None:
         build_header()
         build_main_panel()
         build_navigation()
-        build_confirm_dialog()
+        build_unlabelable_dialog()
         build_schema_preview_dialog()
         build_shortcuts_dialog()
     load_event(state.current_index, refresh=False)

@@ -1,4 +1,5 @@
 name: Customer Support Ticket
+annotation_mode: strict
 fields:
   - TicketId
   - CreatedAt
@@ -9,6 +10,9 @@ fields:
   - Priority
   - Status
   - Resolution
+required_fields:
+  - TicketId
+  - IssueSummary
 # colors:  # optional, leave commented to exercise auto-assign
 #  TicketId: "#ffe8b6"
 #  CustomerName: "#d5f2d9"

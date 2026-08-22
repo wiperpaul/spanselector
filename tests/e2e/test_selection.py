@@ -163,14 +163,15 @@ def test_keyboard_selection_updates_selection_range_and_text(page: Page, live_se
 
 
 @pytest.mark.e2e
-def test_next_button_renders_the_next_event(page: Page, live_server: str) -> None:
+def test_skip_defers_the_current_event_and_advances(page: Page, live_server: str) -> None:
     page.goto(live_server)
     first_text = page.locator(".log-box textarea").input_value()
 
-    page.get_by_role("button", name="Next").click()
+    page.get_by_role("button", name="Skip for now").click()
 
     expect(page.get_by_text("Event 2 of 7", exact=True)).to_be_visible()
     expect(page.locator(".log-box textarea")).not_to_have_value(first_text)
+    expect(page.get_by_text("0 completed · 1 skipped · 0 unable · 6 remaining")).to_be_visible()
 
 
 @pytest.mark.e2e
@@ -243,22 +244,55 @@ def test_number_shortcut_assigns_and_undo_removes_span(page: Page, live_server: 
 
 
 @pytest.mark.e2e
-def test_save_next_shortcut_persists_draft_and_advances(page: Page, live_server: str) -> None:
+def test_complete_shortcut_validates_requirements_and_advances(
+    page: Page, live_server: str
+) -> None:
     page.goto(live_server)
     textarea = page.locator(".log-box textarea")
     _drag_opening_text(page, textarea)
     expect(page.locator(".selection-tray")).to_contain_text("Apply a label")
     page.keyboard.press("1")
     expect(page.locator(".assignment-row")).to_contain_text("TicketId")
+    page.get_by_role("button", name="Confirm IssueSummary absent").click()
     page.wait_for_timeout(250)
 
     textarea.focus()
     page.keyboard.press("Control+Enter")
     expect(page.get_by_text("Event 2 of 7", exact=True)).to_be_visible()
+    expect(page.get_by_text("0 of 2", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Confirm TicketId absent")).to_be_visible()
 
     page.get_by_role("button", name="Previous").click()
     expect(page.get_by_text("Event 1 of 7", exact=True)).to_be_visible()
+    expect(page.get_by_text("2 of 2", exact=True)).to_be_visible()
     expect(page.locator(".assignment-row")).to_contain_text("TicketId")
+    expect(page.get_by_text("Completed", exact=True)).to_be_visible()
+
+
+@pytest.mark.e2e
+def test_incomplete_event_cannot_be_completed(page: Page, live_server: str) -> None:
+    page.goto(live_server)
+
+    page.get_by_role("button", name="Complete & next").click()
+
+    expect(page.get_by_text("Event 1 of 7", exact=True)).to_be_visible()
+    expect(page.get_by_text("0 of 2", exact=True)).to_be_visible()
+    expect(page.get_by_text("Required fields need a conclusion", exact=False)).to_be_visible()
+
+
+@pytest.mark.e2e
+def test_event_can_be_marked_unlabelable_with_a_reason(page: Page, live_server: str) -> None:
+    page.goto(live_server)
+
+    page.get_by_role("button", name="Unable to label", exact=True).click()
+    dialog = page.locator(".outcome-dialog")
+    expect(dialog).to_be_visible()
+    dialog.get_by_label("Reason").click()
+    page.get_by_text("Insufficient context", exact=True).click()
+    dialog.get_by_role("button", name="Mark unable & next").click()
+
+    expect(page.get_by_text("Event 2 of 7", exact=True)).to_be_visible()
+    expect(page.get_by_text("0 completed · 0 skipped · 1 unable · 6 remaining")).to_be_visible()
 
 
 @pytest.mark.e2e
@@ -283,12 +317,27 @@ def test_selected_schema_can_be_previewed_and_closed(page: Page, live_server: st
     expect(dialog).to_be_visible()
     expect(dialog.get_by_text("Schema preview", exact=True)).to_be_visible()
     expect(dialog.get_by_text("Customer Support Ticket", exact=True)).to_be_visible()
-    expect(dialog.get_by_text("9 labels in selection order", exact=True)).to_be_visible()
+    expect(
+        dialog.get_by_text("9 labels in selection order · Strict review", exact=True)
+    ).to_be_visible()
     expect(dialog.get_by_text("TicketId", exact=True)).to_be_visible()
     expect(dialog.get_by_text("Resolution", exact=True)).to_be_visible()
 
     dialog.get_by_role("button", name="Close schema preview").click()
     expect(dialog).to_be_hidden()
+
+
+@pytest.mark.e2e
+def test_best_effort_schema_can_finish_without_conclusions(page: Page, live_server: str) -> None:
+    page.goto(live_server)
+
+    page.locator(".setup-panel .q-select").click()
+    page.locator(".q-menu").get_by_text("Project Meeting Notes", exact=True).click()
+
+    expect(page.get_by_text("Best effort", exact=True)).to_be_visible()
+    expect(page.get_by_text("Required conclusions", exact=True)).to_have_count(0)
+    page.get_by_role("button", name="Done & next").click()
+    expect(page.get_by_text("Event 2 of 7", exact=True)).to_be_visible()
 
 
 @pytest.mark.e2e

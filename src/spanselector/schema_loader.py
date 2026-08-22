@@ -10,6 +10,7 @@ from .models import SchemaDefinition
 # Built-in default schemas (fallback if no YAML provided)
 _DEFAULT_SCHEMAS: dict[str, dict] = {
     "Customer Support Ticket": {
+        "annotation_mode": "strict",
         "fields": [
             "TicketId",
             "CreatedAt",
@@ -21,10 +22,12 @@ _DEFAULT_SCHEMAS: dict[str, dict] = {
             "Status",
             "Resolution",
         ],
+        "required_fields": ["TicketId", "IssueSummary"],
         # leave colors empty to allow auto-assignment
         "colors": {},
     },
     "Project Meeting Notes": {
+        "annotation_mode": "best_effort",
         "fields": [
             "MeetingDate",
             "Attendees",
