@@ -63,6 +63,15 @@ jobs:
       - name: Build package
         run: uv build
 
+  docker:
+    name: Docker / Build and HTTP smoke test
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build image and test application response
+        run: python3 scripts/docker_smoke.py
+
   browser-tests:
     name: E2E / Selection / ${{ matrix.browser }}
     runs-on: ubuntu-latest
