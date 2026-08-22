@@ -274,6 +274,24 @@ def test_shortcut_reference_is_available_from_bottom_helper(page: Page, live_ser
 
 
 @pytest.mark.e2e
+def test_selected_schema_can_be_previewed_and_closed(page: Page, live_server: str) -> None:
+    page.goto(live_server)
+
+    page.get_by_role("button", name="Preview selected schema").click()
+
+    dialog = page.locator(".schema-preview-dialog")
+    expect(dialog).to_be_visible()
+    expect(dialog.get_by_text("Schema preview", exact=True)).to_be_visible()
+    expect(dialog.get_by_text("Customer Support Ticket", exact=True)).to_be_visible()
+    expect(dialog.get_by_text("9 labels in selection order", exact=True)).to_be_visible()
+    expect(dialog.get_by_text("TicketId", exact=True)).to_be_visible()
+    expect(dialog.get_by_text("Resolution", exact=True)).to_be_visible()
+
+    dialog.get_by_role("button", name="Close schema preview").click()
+    expect(dialog).to_be_hidden()
+
+
+@pytest.mark.e2e
 def test_shortcuts_can_be_disabled_from_reference(page: Page, live_server: str) -> None:
     page.goto(live_server)
     page.get_by_role("button", name="All shortcuts").click()

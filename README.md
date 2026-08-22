@@ -27,6 +27,7 @@ not infrastructure around accounts, queues, consensus, or model training.
 
 - CSV, TSV, JSONL, NDJSON, and plain-text input
 - Schema-driven labels with validated, deterministic colors
+- Read-only schema preview with label colors and number-key mappings
 - Offset-based span annotations with overlap protection
 - Multiple-event navigation with unsaved-change prompts
 - UTF-8 JSONL export containing source text, metadata, schema, and annotations
