@@ -5,9 +5,9 @@ from importlib.resources import files
 from nicegui import ui
 
 THEME_COLORS = {
-    "primary": "#7C5CFC",
+    "primary": "#5F8DF6",
     "secondary": "#2DD4BF",
-    "accent": "#A78BFA",
+    "accent": "#7CA5FF",
     "positive": "#22C55E",
     "negative": "#FB7185",
     "info": "#38BDF8",

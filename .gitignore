@@ -27,6 +27,14 @@ build/
 *~
 .idea/
 
+# Local Impeccable skills and agents
+/.agents/skills/impeccable/
+/.github/skills/impeccable/
+/.github/agents/impeccable-*.agent.md
+/.impeccable/
+
+debug.log
+
 # OS files
 Thumbs.db
 .DS_Store

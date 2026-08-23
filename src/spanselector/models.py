@@ -207,6 +207,7 @@ class UIRefs(BaseModel):
     text_box: Any = None
     schema_confirm_dialog: Any = None
     schema_preview_dialog: Any = None
+    export_dialog: Any = None
     unlabelable_dialog: Any = None
     unlabelable_reason_select: Any = None
     unlabelable_note_input: Any = None
