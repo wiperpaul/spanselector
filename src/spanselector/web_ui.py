@@ -72,7 +72,7 @@ def update_nav_state() -> None:
         elif review.deferred:
             refs.status_label.text = "Skipped for now"
         else:
-            refs.status_label.text = "Draft kept automatically"
+            refs.status_label.text = "Draft kept until app stops"
     counts = session.review_counts()
     if refs.progress_bar is not None:
         refs.progress_bar.value = (counts["completed"] + counts["unlabelable"]) / len(state.events)
@@ -101,6 +101,7 @@ def clear_selection_state(*, refresh: bool = True) -> None:
     session.clear_selection()
     if refresh:
         selection_action_tray.refresh()
+        event_navigation_controls.refresh()
 
 
 def update_selected_field_label() -> None:
@@ -119,6 +120,7 @@ def handle_selection_change(e) -> None:
     if not apply_selection_payload(state.selection, e.args):
         return
     selection_action_tray.refresh()
+    event_navigation_controls.refresh()
 
 
 def add_assignment(field: str | None = None, *, notify_missing: bool = True) -> Assignment | None:
@@ -141,6 +143,7 @@ def add_assignment(field: str | None = None, *, notify_missing: bool = True) -> 
     update_selected_field_label()
     selection_action_tray.refresh()
     refresh_views()
+    event_navigation_controls.refresh()
     ui.notify(
         f"Assigned '{new_assignment.text}' to {new_assignment.field}",
         color="positive",
@@ -249,7 +252,7 @@ def confirm_unlabelable() -> None:
     advance_to_next_pending()
 
 
-def export_annotations() -> None:
+def download_annotations() -> None:
     """Include the active draft and download the full labeled dataset as JSONL."""
     payload = annotations_to_jsonl(
         state.events,
@@ -262,15 +265,15 @@ def export_annotations() -> None:
     ui.download(
         payload, filename="spanselector-annotations.jsonl", media_type="application/x-ndjson"
     )
-    counts = session.review_counts()
-    unresolved = counts["skipped"] + counts["remaining"]
-    if unresolved:
-        ui.notify(
-            f"Export downloaded with {unresolved} unresolved event(s)",
-            color="warning",
-        )
-    else:
-        ui.notify("Annotation export downloaded", color="positive")
+    if refs.export_dialog is not None:
+        refs.export_dialog.close()
+    ui.notify("Annotation export downloaded", color="positive")
+
+
+def open_export_dialog() -> None:
+    export_dialog_content.refresh()
+    if refs.export_dialog is not None:
+        refs.export_dialog.open()
 
 
 def load_event(index: int, *, refresh: bool = True, resume_deferred: bool = False) -> None:
@@ -330,7 +333,13 @@ def schema_preview_content() -> None:
             ui.label(f"{len(schema.fields)} labels in selection order · {mode_label}").classes(
                 "supporting-text"
             )
-        ui.badge(mode_label).classes(
+        ui.badge(
+            mode_label,
+            color="#1b1b21" if schema.annotation_mode is AnnotationMode.STRICT else "#101014",
+            text_color=(
+                "#f5f5f7" if schema.annotation_mode is AnnotationMode.STRICT else "#38bdf8"
+            ),
+        ).classes(
             "schema-mode-badge is-strict"
             if schema.annotation_mode is AnnotationMode.STRICT
             else "schema-mode-badge"
@@ -348,7 +357,9 @@ def schema_preview_content() -> None:
                     ui.label(color.upper()).classes("schema-preview-color font-mono")
                 ui.space()
                 if field in schema.required_fields:
-                    ui.badge("Required").classes("required-badge")
+                    ui.badge("Required", color="#1b1b21", text_color="#7ca5ff").classes(
+                        "required-badge"
+                    )
                 if index <= 9:
                     ui.label(str(index)).classes("keycap").props(
                         f"aria-label='Keyboard shortcut {index}'"
@@ -357,10 +368,19 @@ def schema_preview_content() -> None:
 
 @ui.refreshable
 def annotated_preview() -> None:
+    assignments = state.assignment_manager.get_all()
+    if not assignments:
+        with ui.element("div").classes("preview-panel preview-empty w-full").props("role=status"):
+            ui.icon("format_color_text", size="20px").props("aria-hidden=true")
+            ui.label("Labelled evidence will appear here").classes("preview-empty-title")
+            ui.label("Select a span above, then apply a label to build the preview.").classes(
+                "supporting-text"
+            )
+        return
     ui.html(
         render_annotated_text(
             state.current_event().text,
-            state.assignment_manager.get_all(),
+            assignments,
             get_field_colors(),
         )
     ).classes("preview-panel w-full")
@@ -427,7 +447,9 @@ def required_fields_section() -> None:
                 ui.label(field).classes("required-field-name")
                 ui.space()
                 if field in labelled:
-                    ui.badge("Labelled").classes("conclusion-badge is-labelled")
+                    ui.badge("Labelled", color="#101014", text_color="#22c55e").classes(
+                        "conclusion-badge is-labelled"
+                    )
                 elif field in not_present:
                     ui.button(
                         "Confirmed absent",
@@ -452,9 +474,11 @@ def required_fields_section() -> None:
 @ui.refreshable
 def schema_policy_summary() -> None:
     strict = session.annotation_mode is AnnotationMode.STRICT
-    ui.badge("Strict" if strict else "Best effort").classes(
-        "schema-mode-badge is-strict" if strict else "schema-mode-badge"
-    )
+    ui.badge(
+        "Strict" if strict else "Best effort",
+        color="#1b1b21" if strict else "#101014",
+        text_color="#f5f5f7" if strict else "#38bdf8",
+    ).classes("schema-mode-badge is-strict" if strict else "schema-mode-badge")
     ui.button(
         "Preview schema",
         icon="visibility",
@@ -468,13 +492,22 @@ def schema_policy_summary() -> None:
 def selection_action_tray() -> None:
     has_selection = state.selection.end > state.selection.start and bool(state.selection.text)
     tray_class = "selection-tray is-pending" if has_selection else "selection-tray is-idle"
-    with ui.element("section").classes(tray_class).props("aria-live=polite"):
+    with (
+        ui.element("section")
+        .classes(tray_class)
+        .props("aria-live=polite aria-label='Selection actions'")
+    ):
         if not has_selection:
             with ui.row().classes("items-center justify-between gap-3 w-full"):
                 with ui.row().classes("items-center gap-2"):
                     ui.icon("format_quote", size="18px").classes("selection-icon")
                     ui.label("Select text to reveal labels").classes("supporting-text")
-                ui.label("Drag or use Shift + Arrow").classes("selection-hint")
+                ui.label("Drag or use Shift + Arrow").classes(
+                    "selection-hint desktop-selection-hint"
+                )
+                ui.label("Touch and drag the selection handles").classes(
+                    "selection-hint mobile-selection-hint"
+                )
             return
 
         with ui.row().classes("selection-summary items-start justify-between gap-3 w-full"):
@@ -487,7 +520,18 @@ def selection_action_tray() -> None:
                 f"{state.selection.start}..{state.selection.end}"
             ).classes("selection-value selection-range font-mono")
 
-        ui.label("Apply a label").classes("section-label")
+        with ui.row().classes("items-center justify-between gap-3 w-full"):
+            ui.label("Apply a label").classes("section-label")
+
+            async def clear_pending_selection() -> None:
+                clear_selection_state()
+                await ui.run_javascript(CLEAR_BROWSER_SELECTION_JS)
+
+            ui.button(
+                "Clear selection",
+                icon="close",
+                on_click=clear_pending_selection,
+            ).classes("clear-selection-action").props("flat no-caps")
         with ui.element("div").classes("label-grid"):
             colors = get_field_colors()
             for index, field in enumerate(state.schema_fields, start=1):
@@ -511,20 +555,21 @@ def build_header() -> None:
     with ui.row().classes("hero items-start justify-between w-full"):
         with ui.column().classes("gap-1"):
             with ui.row().classes("items-center gap-2"):
-                ui.label("spanselector").classes("brand")
-                ui.badge("ALPHA").classes("release-badge")
+                ui.html('<h1 class="brand">spanselector</h1>', sanitize=False)
+                ui.badge("ALPHA", color="#1b1b21", text_color="#f5f5f7").classes("release-badge")
             ui.label("Turn unstructured text into reviewable training data.").classes("hero-copy")
-        ui.badge("LOCAL · SESSION ONLY", color="grey-9").classes("scope-badge")
+        ui.badge(
+            "LOCAL SESSION · CLEARS WHEN APP STOPS",
+            color="#1b1b21",
+            text_color="#f5f5f7",
+        ).classes("scope-badge")
 
 
 def build_sidebar() -> None:
-    ui.label("Annotation setup").classes("panel-title")
-    ui.label("Choose a schema, then label selections beside the source text.").classes(
-        "supporting-text"
-    )
+    ui.html('<h2 class="panel-title">Annotation setup</h2>', sanitize=False)
     ui.separator()
     with ui.row().classes("items-center justify-between w-full"):
-        ui.label("Schema").classes("section-label")
+        ui.label("Schema").classes("section-label").props("id=schema-label")
         refs.total_assignments_label = ui.label(f"{total_assignment_count()} total").classes(
             "count-pill"
         )
@@ -543,11 +588,15 @@ def build_sidebar() -> None:
         selection_action_tray.refresh()
         refresh_views()
 
-    schema_select = ui.select(
-        list(SCHEMAS.keys()),
-        value=state.selected_schema,
-        on_change=on_schema_change,
-    ).classes("w-full")
+    schema_select = (
+        ui.select(
+            list(SCHEMAS.keys()),
+            value=state.selected_schema,
+            on_change=on_schema_change,
+        )
+        .classes("w-full")
+        .props("aria-labelledby=schema-label")
+    )
 
     with ui.row().classes("items-center justify-between w-full"):
         schema_policy_summary()
@@ -573,13 +622,14 @@ def assignment_section() -> None:
 
 @ui.refreshable
 def event_workspace() -> None:
-    with ui.row().classes("items-center justify-between w-full"):
-        ui.label("Source text").classes("panel-title")
-        ui.label("Drag across text to select a span").classes("supporting-text")
+    ui.html(
+        '<h2 id="source-text-heading" class="panel-title">Source text</h2>',
+        sanitize=False,
+    )
 
     refs.text_box = (
         ui.textarea(value=state.current_event().text)
-        .props("outlined readonly rows=10")
+        .props("outlined readonly rows=6 aria-labelledby=source-text-heading")
         .classes("w-full log-box")
     )
     refs.text_box.on(
@@ -599,12 +649,16 @@ def event_workspace() -> None:
     selection_action_tray()
 
     ui.separator()
-    ui.label("Annotated preview").classes("panel-title")
+    ui.html('<h2 class="panel-title">Annotated preview</h2>', sanitize=False)
     annotated_preview()
 
 
 def build_main_panel() -> None:
-    with ui.element("main").classes("workspace-grid w-full"):
+    with (
+        ui.element("div")
+        .classes("workspace-grid w-full")
+        .props("role=region aria-label='Annotation workspace'")
+    ):
         with ui.column().classes("content-panel min-w-0"):
             event_workspace()
 
@@ -622,7 +676,7 @@ def shortcut_bar() -> None:
                     ui.label(keys).classes("keycap")
                     ui.label(description).classes("shortcut-description")
         with ui.row().classes("items-center gap-2"):
-            ui.badge("On").classes("shortcut-status")
+            ui.badge("On", color="#1b1b21", text_color="#f5f5f7").classes("shortcut-status")
             ui.html(
                 """
                 <button type="button" class="shortcut-open-button"
@@ -638,16 +692,31 @@ def shortcut_bar() -> None:
 
 @ui.refreshable
 def event_navigation_controls() -> None:
-    finish_label = (
-        "Complete & next" if session.annotation_mode is AnnotationMode.STRICT else "Done & next"
+    has_pending_selection = state.selection.end > state.selection.start and bool(
+        state.selection.text
     )
-    with ui.row().classes("items-center justify-between gap-3 w-full"):
+    if session.annotation_mode is AnnotationMode.STRICT:
+        finish_label = "Complete & next"
+    elif state.assignment_manager.get_all():
+        finish_label = "Done & next"
+    else:
+        finish_label = "Finish with no labels"
+    layout_class = "navigation-layout items-center justify-between gap-3 w-full"
+    if has_pending_selection:
+        layout_class += " is-selection-pending"
+    with ui.row().classes(layout_class):
         with ui.column().classes("gap-0"):
-            refs.event_index_label = ui.label("").classes("panel-title")
+            refs.event_index_label = (
+                ui.label("").classes("panel-title").props("role=heading aria-level=2")
+            )
             with ui.row().classes("items-center gap-2"):
                 refs.event_id_label = ui.label("").classes("supporting-text font-mono")
                 refs.status_label = ui.label("").classes("status-text")
             refs.progress_summary_label = ui.label("").classes("supporting-text")
+            if has_pending_selection:
+                ui.label("Selection pending · apply a label or clear it first").classes(
+                    "pending-navigation-note"
+                )
         with ui.row().classes("navigation-actions items-center gap-2"):
             refs.previous_button = ui.button(
                 "Previous", icon="arrow_back", on_click=lambda: navigate(-1)
@@ -659,18 +728,28 @@ def event_navigation_controls() -> None:
                 "Unable to label",
                 icon="report_problem",
                 on_click=open_unlabelable_dialog,
-            ).props("flat no-caps color=warning")
-            ui.button(
-                finish_label,
-                icon="check",
-                on_click=complete_and_move_next,
-                color="primary",
-            ).classes("primary-action").props("no-caps unelevated")
+            ).classes("unlabelable-action").props("flat no-caps color=warning")
+            finish_button = (
+                ui.button(
+                    finish_label,
+                    icon="check",
+                    on_click=complete_and_move_next,
+                    color="grey-10" if has_pending_selection else "primary",
+                )
+                .classes("primary-action")
+                .props(
+                    "no-caps unelevated text-color=grey-4"
+                    if has_pending_selection
+                    else "no-caps unelevated text-color=dark"
+                )
+            )
+            if has_pending_selection:
+                finish_button.disable()
             ui.button(
                 "Export JSONL",
                 icon="download",
-                on_click=export_annotations,
-            ).props("outline no-caps")
+                on_click=open_export_dialog,
+            ).classes("export-action").props("flat no-caps")
     refs.progress_bar = ui.linear_progress(
         value=0,
         color="primary",
@@ -685,6 +764,53 @@ def build_navigation() -> None:
         event_navigation_controls()
         ui.separator().classes("shortcut-separator")
         shortcut_bar()
+
+
+@ui.refreshable
+def export_dialog_content() -> None:
+    counts = session.review_counts()
+    unresolved = counts["skipped"] + counts["remaining"]
+
+    ui.html('<h2 class="dialog-title">Export review</h2>', sanitize=False)
+    ui.label("Check the session state before downloading the complete JSONL dataset.").classes(
+        "supporting-text"
+    )
+    with ui.element("dl").classes("export-summary-grid"):
+        for label, value in (
+            ("Completed", counts["completed"]),
+            ("Skipped", counts["skipped"]),
+            ("Unable", counts["unlabelable"]),
+            ("Remaining", counts["remaining"]),
+        ):
+            with ui.element("div").classes("export-summary-item"):
+                ui.html(f'<dt class="metadata-label">{label}</dt>', sanitize=False)
+                ui.html(f'<dd class="export-summary-value">{value}</dd>', sanitize=False)
+
+    if unresolved:
+        ui.label(
+            f"{unresolved} unresolved event{'s' if unresolved != 1 else ''} will be "
+            "included as drafts."
+        ).classes("export-warning").props("role=status")
+    else:
+        ui.label("Every event has a recorded conclusion.").classes("export-ready").props(
+            "role=status"
+        )
+
+    with ui.row().classes("justify-end gap-2 w-full"):
+        ui.button("Continue reviewing", on_click=refs.export_dialog.close).props("flat no-caps")
+        ui.button(
+            "Export anyway" if unresolved else "Download export",
+            icon="download",
+            on_click=download_annotations,
+            color="primary",
+        ).classes("primary-action").props("unelevated no-caps text-color=dark")
+
+
+def build_export_dialog() -> None:
+    refs.export_dialog = ui.dialog()
+    with refs.export_dialog:
+        with ui.card().classes("export-dialog"):
+            export_dialog_content()
 
 
 def build_shortcuts_dialog() -> None:
@@ -747,7 +873,7 @@ def build_unlabelable_dialog() -> None:
                     "Mark unable & next",
                     icon="report_problem",
                     on_click=confirm_unlabelable,
-                ).props("unelevated no-caps color=warning")
+                ).props("unelevated no-caps color=warning text-color=dark")
 
 
 def build_schema_preview_dialog() -> None:
@@ -774,7 +900,6 @@ def create_ui() -> None:
     refs.app_shell = (
         ui.column()
         .classes("app-shell")
-        .props("tabindex=0")
         .on(
             "keydown",
             handle_workspace_shortcut,
@@ -785,6 +910,7 @@ def create_ui() -> None:
         build_header()
         build_main_panel()
         build_navigation()
+        build_export_dialog()
         build_unlabelable_dialog()
         build_schema_preview_dialog()
         build_shortcuts_dialog()

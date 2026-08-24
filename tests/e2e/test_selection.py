@@ -163,6 +163,29 @@ def test_keyboard_selection_updates_selection_range_and_text(page: Page, live_se
 
 
 @pytest.mark.e2e
+def test_workspace_has_semantic_structure_and_named_controls(page: Page, live_server: str) -> None:
+    page.goto(live_server)
+
+    expect(page.get_by_role("heading", name="spanselector", level=1)).to_be_visible()
+    expect(page.get_by_role("heading", name="Source text", level=2)).to_be_visible()
+    expect(page.get_by_role("textbox", name="Source text")).to_be_visible()
+    expect(page.get_by_role("combobox", name="Schema")).to_be_visible()
+    assert page.get_by_role("main").count() == 1
+    assert (
+        page.locator(".scope-badge").evaluate(
+            "element => getComputedStyle(element).backgroundColor"
+        )
+        != "rgb(95, 141, 246)"
+    )
+    assert (
+        page.get_by_role("button", name="Complete & next")
+        .locator(".q-btn__content")
+        .evaluate("element => getComputedStyle(element).color")
+        != "rgb(255, 255, 255)"
+    )
+
+
+@pytest.mark.e2e
 def test_skip_defers_the_current_event_and_advances(page: Page, live_server: str) -> None:
     page.goto(live_server)
     first_text = page.locator(".log-box textarea").input_value()
@@ -224,6 +247,26 @@ def test_label_chip_assigns_pending_span_without_separate_button(
     expect(page.locator(".assignment-row")).to_contain_text("TicketId")
     expect(page.locator(".assignment-row")).to_contain_text(selected_text)
     expect(page.locator(".selection-tray")).to_contain_text("Select text to reveal labels")
+
+
+@pytest.mark.e2e
+def test_pending_selection_requires_a_label_or_explicit_clear(page: Page, live_server: str) -> None:
+    page.goto(live_server)
+    textarea = page.locator(".log-box textarea")
+    _drag_opening_text(page, textarea)
+
+    finish = page.get_by_role("button", name="Complete & next")
+    expect(finish).to_be_disabled()
+    assert (
+        finish.evaluate("element => getComputedStyle(element).backgroundColor")
+        != "rgb(95, 141, 246)"
+    )
+    expect(page.get_by_text("Selection pending · apply a label or clear it first")).to_be_visible()
+
+    page.get_by_role("button", name="Clear selection").click()
+
+    expect(page.locator(".selection-tray")).to_contain_text("Select text to reveal labels")
+    expect(finish).to_be_enabled()
 
 
 @pytest.mark.e2e
@@ -296,6 +339,21 @@ def test_event_can_be_marked_unlabelable_with_a_reason(page: Page, live_server: 
 
 
 @pytest.mark.e2e
+def test_export_preflight_explains_unresolved_events(page: Page, live_server: str) -> None:
+    page.goto(live_server)
+
+    page.get_by_role("button", name="Export JSONL").click()
+
+    dialog = page.locator(".export-dialog")
+    expect(dialog).to_be_visible()
+    expect(dialog.get_by_role("heading", name="Export review", level=2)).to_be_visible()
+    expect(dialog.get_by_text("7 unresolved events will be included as drafts.")).to_be_visible()
+    expect(dialog.get_by_role("button", name="Export anyway")).to_be_visible()
+    dialog.get_by_role("button", name="Continue reviewing").click()
+    expect(dialog).to_be_hidden()
+
+
+@pytest.mark.e2e
 def test_shortcut_reference_is_available_from_bottom_helper(page: Page, live_server: str) -> None:
     page.goto(live_server)
 
@@ -336,7 +394,7 @@ def test_best_effort_schema_can_finish_without_conclusions(page: Page, live_serv
 
     expect(page.get_by_text("Best effort", exact=True)).to_be_visible()
     expect(page.get_by_text("Required conclusions", exact=True)).to_have_count(0)
-    page.get_by_role("button", name="Done & next").click()
+    page.get_by_role("button", name="Finish with no labels").click()
     expect(page.get_by_text("Event 2 of 7", exact=True)).to_be_visible()
 
 
